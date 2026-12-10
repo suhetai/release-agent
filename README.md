@@ -44,7 +44,7 @@ cp services.example.yaml services.yaml       # 描述你的应用：仓库、tag
 | `ai.env` | `AI_BASE_URL`（OpenAI 兼容，到 `/v1`）、`AI_API_KEY`、`AI_MODELS=模型[,备用模型]` |
 | `linear.env` | `LINEAR_API_KEY`（Personal API key） |
 | `server.env` | `RA_TOKEN`：悬浮窗和 CLI 访问服务端用的随机串；`RA_LINEAR_COMMENT=1` 发布完回写 Linear 评论 |
-| `argo.env` | 可选：Argo 前面有 Cloudflare Access 时填 `ARGOCD_CF_ID`、`ARGOCD_CF_SECRET` |
+| `argo.env` | 可选：`ARGOCD_SERVER` + `ARGOCD_AUTH_TOKEN`（专用账号的长效 token，不填就用 `argocd login` 的会话）；Argo 前面有 Cloudflare Access 时填 `ARGOCD_CF_ID`、`ARGOCD_CF_SECRET` |
 | `registry.env` | 可选：`REGISTRY_<host>=<user>:<password>`（只读账号），不填就不检查镜像 |
 
 `host-plugin/` 是一个 Paseo 插件，在没有 systemd 的机器上常驻运行 `ra serve`，挂了自动拉起。用 systemd、supervisor 等也一样。

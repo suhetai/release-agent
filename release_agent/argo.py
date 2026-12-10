@@ -2,6 +2,7 @@
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import subprocess
 import time
@@ -16,17 +17,25 @@ class Argo:
     def __init__(self, env, selector=""):
         self.selector = selector
         self.headers = []
+        # Long-lived API token of a dedicated Argo account, handed to the CLI through its environment (not argv,
+        # which `ps` shows). Without it the CLI's saved `argocd login` session is used.
+        self.env = None
+        if env.get("ARGOCD_AUTH_TOKEN"):
+            if not env.get("ARGOCD_SERVER"):
+                raise SystemExit("argo.env: ARGOCD_AUTH_TOKEN needs ARGOCD_SERVER (host[:port] of Argo CD)")
+            self.env = {**os.environ, "ARGOCD_AUTH_TOKEN": env["ARGOCD_AUTH_TOKEN"], "ARGOCD_SERVER": env["ARGOCD_SERVER"]}
         if env.get("ARGOCD_CF_ID"):
             self.headers = ["--header", f"CF-Access-Client-Id: {env['ARGOCD_CF_ID']}",
                             "--header", f"CF-Access-Client-Secret: {env['ARGOCD_CF_SECRET']}"]
 
     def run(self, *args, ok_codes=(0,), timeout=180):
         p = subprocess.run(["argocd", "--grpc-web", *self.headers, *args],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, env=self.env)
         if p.returncode not in ok_codes:
             msg = (p.stderr or p.stdout).strip()
             if "token is expired" in msg or "Unauthenticated" in msg or "invalid session" in msg:
-                msg = "Argo 登录已过期，请重新 argocd login"
+                msg = ("Argo token 无效或已吊销，检查 argo.env 的 ARGOCD_AUTH_TOKEN" if self.env
+                       else "Argo 登录已过期，请重新 argocd login（或在 argo.env 配长效 ARGOCD_AUTH_TOKEN）")
             raise ArgoError(f"argocd {' '.join(args[:2])}: {msg[:400]}")
         return p
 
