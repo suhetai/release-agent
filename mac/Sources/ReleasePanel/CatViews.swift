@@ -16,11 +16,12 @@ enum Geo {
     // Resources/cat-fangs.png = just the four fangs, laid out like the jaw and drawn over the list.
     static let mouthWidth: CGFloat = 480
     static let artScale: CGFloat = mouthWidth / 734
-    static let headRows = 180, jawRow = 168
+    static let headRows = 180, jawRow = 168, jawMidRow = 260, bottomRows = 178
     static let headHeight: CGFloat = CGFloat(headRows) * artScale
     static let jawTop: CGFloat = CGFloat(jawRow) * artScale
-    static let jawTopCap: CGFloat = 92 * artScale
-    static let bottomCap: CGFloat = 178 * artScale
+    static let jawTopCap: CGFloat = CGFloat(jawMidRow - jawRow) * artScale
+    static let bottomCap: CGFloat = CGFloat(bottomRows) * artScale
+    static let headFeather: CGFloat = 5                  // head fades out over its last points onto the same art below
     static let chinShut: CGFloat = 48 * artScale         // chin showing below the head with the mouth shut
     static var jawShut: CGFloat { jawTopCap + bottomCap }
     // the list fills the inside of the mouth: below the upper lip, above the lower lip, inside the pink edge
@@ -54,8 +55,18 @@ enum CatArt {
     static let closed: NSImage? = image(load("cat-closed"), width: Geo.closed.width)
     private static let open = load("cat-open")
     static let head: NSImage? = image(open, width: Geo.mouthWidth, rows: 0..<Geo.headRows)
-    static let jaw: NSImage? = image(open, width: Geo.mouthWidth, rows: Geo.jawRow..<Int.max)
-    static let fangs: NSImage? = image(load("cat-fangs"), width: Geo.mouthWidth, rows: Geo.jawRow..<Int.max)
+    static let jaw: JawSlices? = slices(open)
+    static let fangs: JawSlices? = slices(load("cat-fangs"))
+
+    /// Jaw rows cut into top cap / throat / bottom cap, each drawn into its own frame (no capInsets guessing).
+    private static func slices(_ cg: CGImage?) -> JawSlices? {
+        guard let cg = cg, cg.height > Geo.jawMidRow + Geo.bottomRows,
+              let top = image(cg, width: Geo.mouthWidth, rows: Geo.jawRow..<Geo.jawMidRow),
+              let mid = image(cg, width: Geo.mouthWidth, rows: Geo.jawMidRow..<(cg.height - Geo.bottomRows)),
+              let bottom = image(cg, width: Geo.mouthWidth, rows: (cg.height - Geo.bottomRows)..<cg.height)
+        else { return nil }
+        return JawSlices(top: top, mid: mid, bottom: bottom)
+    }
 
     private static func load(_ name: String) -> CGImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
@@ -63,8 +74,7 @@ enum CatArt {
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
-    /// Rows of the picture (top-down pixel rows), with a point size `width` wide so resizable(capInsets:)
-    /// can take insets in points.
+    /// Rows of the picture (top-down pixel rows) as an image `width` points wide.
     private static func image(_ cg: CGImage?, width: CGFloat, rows: Range<Int>? = nil) -> NSImage? {
         guard let cg = cg, cg.width > 0 else { return nil }
         var part = cg
@@ -78,9 +88,13 @@ enum CatArt {
     }
 }
 
+struct JawSlices {
+    let top: NSImage, mid: NSImage, bottom: NSImage
+}
+
 /// Anything laid out like the jaw: `img` stretched to the jaw's height and slid down from under the head.
 private struct JawLayer: View, Animatable {
-    let img: NSImage
+    let img: JawSlices
     var mouth: CGFloat
     var p: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -90,15 +104,22 @@ private struct JawLayer: View, Animatable {
 
     var body: some View {
         let j = Geo.jaw(p, mouth: mouth)
-        Image(nsImage: img)
-            .resizable(capInsets: EdgeInsets(top: Geo.jawTopCap, leading: 0, bottom: Geo.bottomCap, trailing: 0),
-                       resizingMode: .stretch)
-            .interpolation(.high)
-            .frame(width: Geo.mouthWidth, height: j.h)
+        let midH = max(0, j.h - Geo.jawTopCap - Geo.bottomCap)
+        // the throat goes underneath, 1pt longer at each end, so the caps' edges never show a hairline
+        ZStack(alignment: .top) {
+            piece(img.mid, midH + 2).offset(y: Geo.jawTopCap - 1)
+            piece(img.top, Geo.jawTopCap)
+            piece(img.bottom, Geo.bottomCap).offset(y: Geo.jawTopCap + midH)
+        }
+            .frame(width: Geo.mouthWidth, height: j.h, alignment: .top)
             .offset(y: j.y)
             .frame(width: Geo.mouthWidth, height: max(0, j.y + j.h), alignment: .top)
             .clipped()                                   // the part still tucked under the head stays hidden
             .padding(.top, Geo.jawTop)
+    }
+
+    private func piece(_ img: NSImage, _ h: CGFloat) -> some View {
+        Image(nsImage: img).resizable().interpolation(.high).frame(width: Geo.mouthWidth, height: h)
     }
 }
 
@@ -111,8 +132,13 @@ struct OpenCatArt: View {
         if let head = CatArt.head, let jawImg = CatArt.jaw {
             ZStack(alignment: .top) {
                 JawLayer(img: jawImg, mouth: height, p: jaw)
+                // feathered bottom edge: open, the jaw under it is the same picture, so there's no seam
                 Image(nsImage: head).resizable().interpolation(.high)
                     .frame(width: Geo.mouthWidth, height: Geo.headHeight)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: 1 - Geo.headFeather / Geo.headHeight),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
             }
             .frame(width: Geo.mouthWidth, height: height, alignment: .top)
             .compositingGroup()
