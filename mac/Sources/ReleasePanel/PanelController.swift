@@ -28,7 +28,9 @@ final class PanelController: ObservableObject {
 
     let panel = FloatingPanel()
     @Published private(set) var expanded = false
-    @Published var paperVisible = false      // drives the SwiftUI drop animation
+    // Opening is two steps: the closed head grows into the open cat's head (headOpen), then the jaw drops (jawOpen).
+    @Published var headOpen = false
+    @Published var jawOpen = false
     @Published var maxPaperHeight: CGFloat = 600
 
     private var centerX: CGFloat = 0          // global x of the tab's center
@@ -57,22 +59,36 @@ final class PanelController: ObservableObject {
 
     // MARK: expand / collapse
 
-    func toggle() { expanded ? collapse() : expand() }
+    func toggle() { jawOpen ? collapse() : expand() }
 
     func expand() {
-        guard !expanded else { return }
-        expanded = true
-        layout()
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.72)) { paperVisible = true }
+        if !expanded {
+            expanded = true
+            layout()
+        }
+        // next runloop, so the open cat is already in the hierarchy (small, transparent) and animates from there
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.expanded else { return }
+            withAnimation(.easeOut(duration: 0.2)) { self.headOpen = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                guard let self, self.headOpen else { return }
+                // a yawn: quick drop with a little overshoot
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.62)) { self.jawOpen = true }
+            }
+        }
     }
 
     func collapse() {
         guard expanded else { return }
-        withAnimation(.easeIn(duration: 0.22)) { paperVisible = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
-            guard let self, !self.paperVisible else { return }
-            self.expanded = false
-            self.layout()
+        withAnimation(.easeIn(duration: 0.18)) { jawOpen = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, !self.jawOpen else { return }
+            withAnimation(.easeIn(duration: 0.18)) { self.headOpen = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                guard let self, !self.jawOpen, !self.headOpen else { return }
+                self.expanded = false
+                self.layout()
+            }
         }
     }
 
@@ -131,7 +147,8 @@ final class PanelController: ObservableObject {
         let maxH = max(200, screen.visibleFrame.height * 0.82)
         if abs(maxH - maxPaperHeight) > 1 { maxPaperHeight = maxH }
         let width = expanded ? Geo.paperWidth : tab.width
-        let height = expanded ? min(contentHeight, maxPaperHeight) + 16 : tab.height   // open cat + its shadow
+        // open cat + shadow + room for the jaw's spring overshoot (transparent pixels let clicks through)
+        let height = expanded ? min(contentHeight, maxPaperHeight) + 48 : tab.height
 
         // Keep the tab itself on screen and out from under the notch.
         var cx = min(max(centerX, f.minX + tab.width / 2), f.maxX - tab.width / 2)

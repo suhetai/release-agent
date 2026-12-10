@@ -21,19 +21,23 @@ struct RootView: View {
     @ObservedObject var ctrl: PanelController
 
     var body: some View {
-        let open = ctrl.paperVisible
-        // grow the open cat out of where the closed head sits
-        let anchor = UnitPoint(x: 0.5 + ctrl.tabOffsetX / Geo.paperWidth, y: 0)
+        // Step 1 (headOpen): the closed head grows from where it sits on the edge and cross-fades into the open
+        // cat's head (the open cat starts out scaled down with its jaw shut). Step 2 (jawOpen): MouthView drops the jaw.
+        let head = ctrl.headOpen
+        let grow = Geo.mouthWidth / Geo.closed.width
         ZStack(alignment: .top) {
-            if open {
+            if ctrl.expanded {
                 MouthView(client: client, ctrl: ctrl)
-                    .transition(.scale(scale: 0.26, anchor: anchor).combined(with: .opacity))
-            } else {
-                CatTab(client: client, ctrl: ctrl)
-                    .frame(width: Geo.closed.width, height: Geo.closed.height)
-                    .offset(x: ctrl.tabOffsetX)
-                    .transition(.opacity)
+                    .scaleEffect(head ? 1 : 1 / grow, anchor: .top)
+                    .offset(x: head ? 0 : ctrl.tabOffsetX)
+                    .opacity(head ? 1 : 0)
             }
+            CatTab(client: client, ctrl: ctrl)
+                .frame(width: Geo.closed.width, height: Geo.closed.height)
+                .scaleEffect(head ? grow : 1, anchor: .top)
+                .offset(x: head ? 0 : ctrl.tabOffsetX)
+                .opacity(head ? 0 : 1)
+                .allowsHitTesting(!ctrl.expanded)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .light)
@@ -135,11 +139,12 @@ struct MouthView: View {
     var body: some View {
         let scrollH = max(40, min(contentHeight, ctrl.maxPaperHeight - Geo.openChrome))
         let mouthH = max(Geo.minMouth, scrollH + Geo.openChrome)
+        let jaw: CGFloat = ctrl.jawOpen ? 1 : 0
         ZStack(alignment: .top) {
-            OpenCatArt(height: mouthH)
+            OpenCatArt(height: mouthH, jaw: jaw)
             // the head (ears .. upper lip) works like the closed head: click to close, drag, right-click
             Color.clear
-                .frame(width: Geo.mouthWidth, height: Geo.topCap - 14)
+                .frame(width: Geo.mouthWidth, height: Geo.headHeight - 8)
                 .modifier(CatControls(client: client, ctrl: ctrl))
                 .help("点猫头闭嘴 · 左右拖动")
             VStack(alignment: .leading, spacing: 0) {
@@ -172,8 +177,11 @@ struct MouthView: View {
                 }
                 .frame(height: scrollH)
             }
+            // fills the mouth; uncovered from the top as the jaw drops
+            .modifier(JawReveal(mouth: mouthH, p: jaw))
             .padding(.top, Geo.contentTop)
             .padding(.horizontal, Geo.contentSide)
+            CatFangs(height: mouthH, jaw: jaw)
         }
         .frame(width: Geo.mouthWidth, height: mouthH, alignment: .top)
         .frame(maxWidth: .infinity, alignment: .top)
@@ -202,7 +210,8 @@ struct MouthView: View {
             }
             .buttonStyle(.borderless).help("闭嘴 (Esc)")
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, Geo.headerLeading)
+        .padding(.trailing, Geo.headerTrailing)
         .frame(height: Geo.headerHeight)
         .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
     }

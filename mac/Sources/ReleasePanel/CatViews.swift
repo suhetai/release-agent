@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 // The cat: a closed head glued to the top edge; clicking it opens the mouth and the release list sits inside.
@@ -8,51 +9,148 @@ enum Geo {
     // closed head = the user's right-hand cat (Resources/cat-closed.png, 689x327 px)
     static let closed = CGSize(width: 124, height: 59)
     static let paperWidth: CGFloat = 500                 // window width when open
-    // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), 3-sliced:
-    // rows 0-260 (ears .. below the upper fangs) and 1200-1378 (tongue, chin) keep their shape, the throat stretches
+    // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), drawn as two layers:
+    //   head  rows 0-180    ears .. upper lip, fixed
+    //   jaw   rows 168-end  slides out from under the head; its rows 168-260 (cheeks, upper fangs) and the
+    //                       bottom 178 rows (tongue, lower fangs, chin) keep their shape, the throat stretches
+    // Resources/cat-fangs.png = just the four fangs, laid out like the jaw and drawn over the list.
     static let mouthWidth: CGFloat = 480
     static let artScale: CGFloat = mouthWidth / 734
-    static let topCap: CGFloat = 260 * artScale
+    static let headRows = 180, jawRow = 168
+    static let headHeight: CGFloat = CGFloat(headRows) * artScale
+    static let jawTop: CGFloat = CGFloat(jawRow) * artScale
+    static let jawTopCap: CGFloat = 92 * artScale
     static let bottomCap: CGFloat = 178 * artScale
-    static let contentTop: CGFloat = topCap + 2
-    static let contentBottom: CGFloat = 170 * artScale   // stop above the tongue
-    static let contentSide: CGFloat = 30                 // inside the pink lips
+    static let chinShut: CGFloat = 48 * artScale         // chin showing below the head with the mouth shut
+    static var jawShut: CGFloat { jawTopCap + bottomCap }
+    // the list fills the inside of the mouth: below the upper lip, above the lower lip, inside the pink edge
+    static let contentTop: CGFloat = 190 * artScale
+    static let contentBottom: CGFloat = 84 * artScale
+    static let contentSide: CGFloat = 42 * artScale
+    static let contentCorner: CGFloat = 18
     static let headerHeight: CGFloat = 30
+    // the header row sits between the upper fangs (columns 93-141 and 554-589 of the picture)
+    static let headerLeading: CGFloat = 152 * artScale - contentSide
+    static let headerTrailing: CGFloat = mouthWidth - 538 * artScale - contentSide
     static var openChrome: CGFloat { contentTop + headerHeight + contentBottom }
-    static let minMouth: CGFloat = topCap + bottomCap + 150
+    static let minMouth: CGFloat = 330
     static let overlap: CGFloat = 24                     // vector fallback only
+
+    /// Jaw layer at progress p (0 shut, 1 open, a bit over 1 while the spring overshoots):
+    /// y = its top relative to jawTop (negative = tucked under the head), h = its height.
+    static func jaw(_ p: CGFloat, mouth: CGFloat) -> (y: CGFloat, h: CGFloat) {
+        (min(0, (chinShut - jawShut) * (1 - p)), jawShut + (mouth - jawTop - jawShut) * p)
+    }
+
+    /// Bottom edge of the list at progress p: follows the lower lip down.
+    static func listBottom(_ p: CGFloat, mouth: CGFloat) -> CGFloat {
+        let j = jaw(p, mouth: mouth)
+        return jawTop + j.y + j.h - contentBottom
+    }
 }
 
 /// The user's cat pictures, bundled into ReleasePanel.app/Contents/Resources by install.sh.
 enum CatArt {
-    static let open: NSImage? = load("cat-open", width: Geo.mouthWidth)
-    static let closed: NSImage? = load("cat-closed", width: Geo.closed.width)
+    static let closed: NSImage? = image(load("cat-closed"), width: Geo.closed.width)
+    private static let open = load("cat-open")
+    static let head: NSImage? = image(open, width: Geo.mouthWidth, rows: 0..<Geo.headRows)
+    static let jaw: NSImage? = image(open, width: Geo.mouthWidth, rows: Geo.jawRow..<Int.max)
+    static let fangs: NSImage? = image(load("cat-fangs"), width: Geo.mouthWidth, rows: Geo.jawRow..<Int.max)
 
-    /// Point size = width wide, so resizable(capInsets:) can take insets in points.
-    private static func load(_ name: String, width: CGFloat) -> NSImage? {
+    private static func load(_ name: String) -> CGImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
-              let img = NSImage(contentsOf: url), let rep = img.representations.first,
-              rep.pixelsWide > 0 else { return nil }
-        img.size = CGSize(width: width, height: width * CGFloat(rep.pixelsHigh) / CGFloat(rep.pixelsWide))
-        return img
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+
+    /// Rows of the picture (top-down pixel rows), with a point size `width` wide so resizable(capInsets:)
+    /// can take insets in points.
+    private static func image(_ cg: CGImage?, width: CGFloat, rows: Range<Int>? = nil) -> NSImage? {
+        guard let cg = cg, cg.width > 0 else { return nil }
+        var part = cg
+        if let rows {
+            let y0 = rows.lowerBound, y1 = min(rows.upperBound, cg.height)
+            guard y1 > y0, let c = cg.cropping(to: CGRect(x: 0, y: y0, width: cg.width, height: y1 - y0)) else { return nil }
+            part = c
+        }
+        let scale = width / CGFloat(part.width)
+        return NSImage(cgImage: part, size: CGSize(width: width, height: CGFloat(part.height) * scale))
     }
 }
 
-/// Open cat background: the picture with its throat stretched to `height`; vector drawing if the picture is missing.
-struct OpenCatArt: View {
-    let height: CGFloat
+/// Anything laid out like the jaw: `img` stretched to the jaw's height and slid down from under the head.
+private struct JawLayer: View, Animatable {
+    let img: NSImage
+    var mouth: CGFloat
+    var p: CGFloat
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(mouth, p) }
+        set { mouth = newValue.first; p = newValue.second }
+    }
 
     var body: some View {
-        if let img = CatArt.open {
-            Image(nsImage: img)
-                .resizable(capInsets: EdgeInsets(top: Geo.topCap, leading: 0, bottom: Geo.bottomCap, trailing: 0),
-                           resizingMode: .stretch)
-                .interpolation(.high)
-                .frame(width: Geo.mouthWidth, height: height)
-                .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+        let j = Geo.jaw(p, mouth: mouth)
+        Image(nsImage: img)
+            .resizable(capInsets: EdgeInsets(top: Geo.jawTopCap, leading: 0, bottom: Geo.bottomCap, trailing: 0),
+                       resizingMode: .stretch)
+            .interpolation(.high)
+            .frame(width: Geo.mouthWidth, height: j.h)
+            .offset(y: j.y)
+            .frame(width: Geo.mouthWidth, height: max(0, j.y + j.h), alignment: .top)
+            .clipped()                                   // the part still tucked under the head stays hidden
+            .padding(.top, Geo.jawTop)
+    }
+}
+
+/// Open cat behind the list: the jaw, then the head over it. `jaw` 0 = mouth shut, 1 = open.
+struct OpenCatArt: View {
+    let height: CGFloat
+    let jaw: CGFloat
+
+    var body: some View {
+        if let head = CatArt.head, let jawImg = CatArt.jaw {
+            ZStack(alignment: .top) {
+                JawLayer(img: jawImg, mouth: height, p: jaw)
+                Image(nsImage: head).resizable().interpolation(.high)
+                    .frame(width: Geo.mouthWidth, height: Geo.headHeight)
+            }
+            .frame(width: Geo.mouthWidth, height: height, alignment: .top)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         } else {
             MouthChrome().frame(width: Geo.mouthWidth, height: height)
         }
+    }
+}
+
+/// The four fangs, drawn over the list so it looks like it's inside the mouth.
+struct CatFangs: View {
+    let height: CGFloat
+    let jaw: CGFloat
+
+    var body: some View {
+        if let img = CatArt.fangs {
+            JawLayer(img: img, mouth: height, p: jaw)
+                .frame(width: Geo.mouthWidth, height: height, alignment: .top)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Shows the list down to the lower lip as the jaw drops; fades in once the mouth is half open.
+struct JawReveal: ViewModifier, Animatable {
+    var mouth: CGFloat
+    var p: CGFloat
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(mouth, p) }
+        set { mouth = newValue.first; p = newValue.second }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: max(0, Geo.listBottom(p, mouth: mouth) - Geo.contentTop), alignment: .top)
+            .clipShape(RoundedRectangle(cornerRadius: Geo.contentCorner, style: .continuous))
+            .opacity(Double(min(1, max(0, (p - 0.3) / 0.4))))
     }
 }
 
