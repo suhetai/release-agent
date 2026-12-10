@@ -8,6 +8,7 @@ import SwiftUI
 enum Geo {
     // closed head = the user's right-hand cat (Resources/cat-closed.png, 689x327 px)
     static let closed = CGSize(width: 124, height: 59)
+    static let tabMargin: CGFloat = 10                   // transparent room around the closed head (badge, bounce)
     static let paperWidth: CGFloat = 500                 // window width when open
     // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), drawn as two layers:
     //   head  rows 0-180    ears .. upper lip, fixed

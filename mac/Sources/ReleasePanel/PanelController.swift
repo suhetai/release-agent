@@ -146,9 +146,10 @@ final class PanelController: ObservableObject {
         let tab = Geo.closed
         let maxH = max(200, screen.visibleFrame.height * 0.82)
         if abs(maxH - maxPaperHeight) > 1 { maxPaperHeight = maxH }
-        let width = expanded ? Geo.paperWidth : tab.width
-        // open cat + shadow + room for the jaw's spring overshoot (transparent pixels let clicks through)
-        let height = expanded ? min(contentHeight, maxPaperHeight) + 48 : tab.height
+        // closed: the head plus a transparent margin for the badge, which pokes past the ear, and the bounce;
+        // open: the cat + shadow + room for the jaw's spring overshoot (transparent pixels let clicks through)
+        let width = expanded ? Geo.paperWidth : tab.width + 2 * Geo.tabMargin
+        let height = expanded ? min(contentHeight, maxPaperHeight) + 48 : tab.height + Geo.tabMargin
 
         // Keep the tab itself on screen and out from under the notch.
         var cx = min(max(centerX, f.minX + tab.width / 2), f.maxX - tab.width / 2)
