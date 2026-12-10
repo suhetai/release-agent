@@ -1,0 +1,140 @@
+import AppKit
+import Foundation
+
+/// ~/.config/release-panel/config.json: {"url": "http://127.0.0.1:8791", "token": "..."}
+struct PanelConfig: Decodable {
+    var url: String
+    var token: String
+
+    static let path = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".config/release-panel/config.json")
+
+    static func load() -> PanelConfig? {
+        guard let data = try? Data(contentsOf: path) else { return nil }
+        return try? JSONDecoder().decode(PanelConfig.self, from: data)
+    }
+}
+
+/// Talks to the release-agent server: an SSE stream for state, POSTs for actions.
+@MainActor
+final class Client: ObservableObject {
+    @Published var state: AppState?
+    @Published var connected = false
+    @Published var configMissing = false
+    @Published var toast: String?
+    /// Identifiers of tasks the user already saw; a new one drops the paper.
+    var onNewActiveTask: (() -> Void)?
+
+    private var config: PanelConfig?
+    private var seenActive = Set<String>()
+    private var streamTask: Task<Void, Never>?
+
+    private let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    func start() {
+        config = PanelConfig.load()
+        configMissing = config == nil
+        streamTask?.cancel()
+        guard config != nil else { return }
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.stream()
+                self?.connected = false
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> URLRequest? {
+        guard let c = config, let url = URL(string: c.url + path) else { return nil }
+        var r = URLRequest(url: url)
+        r.httpMethod = method
+        r.setValue("Bearer \(c.token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        return r
+    }
+
+    private func stream() async {
+        guard var req = request("/api/events") else { return }
+        req.timeoutInterval = 60  // server sends a keepalive every 15s
+        do {
+            let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+                toast = "服务端返回 \((resp as? HTTPURLResponse)?.statusCode ?? 0)，检查 token"
+                return
+            }
+            connected = true
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data: ") else { continue }
+                let json = Data(line.dropFirst(6).utf8)
+                do {
+                    apply(try decoder.decode(AppState.self, from: json))
+                } catch {
+                    toast = "状态解析失败：\(error)"
+                }
+            }
+        } catch {
+            if !Task.isCancelled { connected = false }
+        }
+    }
+
+    private func apply(_ s: AppState) {
+        let active = Set(s.tasks.filter { $0.visible && $0.status == "active" }.map(\.identifier))
+        let fresh = active.subtracting(seenActive)
+        seenActive.formUnion(active)
+        state = s
+        if !fresh.isEmpty { onNewActiveTask?() }
+    }
+
+    // MARK: actions
+
+    @discardableResult
+    private func post(_ path: String, _ body: [String: Any] = [:]) async -> (Int, [String: Any]) {
+        guard let req = request(path, method: "POST", body: body) else { return (0, [:]) }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if code >= 300 { toast = (obj["error"] as? String) ?? "HTTP \(code)" }
+            return (code, obj)
+        } catch {
+            toast = error.localizedDescription
+            return (0, [:])
+        }
+    }
+
+    func push(_ t: RTask) async {
+        guard let id = t.plan.id else { return }
+        await post("/api/tasks/\(t.identifier)/push", ["plan_id": id])
+    }
+
+    func diff(_ t: RTask, _ i: Item) async {
+        await post("/api/tasks/\(t.identifier)/apps/\(i.app)/diff")
+    }
+
+    func sync(_ t: RTask, _ i: Item) async {
+        guard let d = i.diff?.diff.id else { return }
+        await post("/api/tasks/\(t.identifier)/apps/\(i.app)/sync", ["diff_id": d])
+    }
+
+    func dismiss(_ t: RTask) async { await post("/api/tasks/\(t.identifier)/dismiss") }
+
+    func override(_ t: RTask, _ releases: [(String, String)]?) async {
+        var body: [String: Any] = ["releases": NSNull()]  // null clears the override
+        if let releases {
+            body["releases"] = releases.map { ["app": $0.0, "tag": $0.1] }
+        }
+        await post("/api/tasks/\(t.identifier)/override", body)
+    }
+
+    func reextract(_ t: RTask) async { await post("/api/tasks/\(t.identifier)/reextract") }
+
+    func poll() async { await post("/api/poll") }
+}

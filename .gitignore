@@ -1,0 +1,7 @@
+__pycache__/
+mac/.build/
+# your real app list (repos, registries, app names) stays local; see services.example.yaml
+services.yaml
+# local experiments: evaluation against real issues, image prep
+scratch/
+docs/intro.html

@@ -1,0 +1,70 @@
+# Copy to services.yaml (kept out of git) and describe your own apps.
+#
+# For each Argo app: which line in which gitops file holds its release image tag. Every target must match
+# exactly one line on origin/main (`ra check`); only the `tag` group is replaced, so comments, YAML anchors
+# and quotes stay as they are.
+#   desc:     how release issues name this app — the AI reads it to map issue wording to the app
+#   images:   every image the tag drives; the first is the "main" one used to read what's live. All of them
+#             must exist in the registry before push/sync (creds in ~/.config/release-agent/registry.env).
+#   match:    regex with a named group (?P<tag>...) on one line
+#   within:   optional regex for a top-level block (e.g. a YAML anchor); the search starts after it and
+#             stops at the next top-level key
+
+# Argo apps to manage; "" = every app the account can see
+argo_selector: release-agent/managed=true
+
+repos:
+  app-deploy: https://github.com/your-org/app-deploy.git
+  infra-deploy: https://github.com/your-org/infra-deploy.git
+
+semver: &semver '^\d+\.\d+\.\d+(-[\w.]+)?$'
+
+apps:
+  api-prod:
+    desc: issue 里叫 api / API / backend。后端 API 和它的 worker 共用一个版本号
+    repo: app-deploy
+    tag_pattern: *semver
+    images: [registry.example.com/team/api, registry.example.com/team/api-worker]
+    targets:
+      - file: api/prod/release-values.yaml
+        match: '^\s*tag:\s*&release\s*"(?P<tag>[^"]+)"'      # `tag: &release "1.2.3"`, workers reuse *release
+
+  web-prod:
+    desc: issue 里叫 web / www / 前端。只说 web 时就是它（tag 取 Chart appVersion）
+    repo: app-deploy
+    tag_pattern: *semver
+    images: [registry.example.com/team/web]
+    targets:
+      - file: helm-web/Chart.yaml
+        match: '^appVersion:\s*"(?P<tag>[^"]+)"'
+
+  cms-prod:
+    desc: issue 里叫 cms。只有 issue 明确说 cms 也要发才选
+    repo: app-deploy
+    tag_pattern: *semver
+    images: [registry.example.com/team/cms]
+    targets:
+      - file: cms/prod/values.yaml
+        match: '^\s+tag:\s*"(?P<tag>[^"]+)"'
+
+  gpu-worker:
+    desc: issue 里叫 gpu / inference，版本号形如 v2.7.0
+    repo: infra-deploy
+    tag_pattern: '^v\d+\.\d+\.\d+(-[\w.]+)?$'
+    images: [harbor.example.com/ml/gpu-worker]
+    targets:
+      - file: apps/prod/gpu-values.yaml
+        within: '^\.worker-image:'          # only the `.worker-image: &worker-image` block
+        match: '^\s+tag:\s*"(?P<tag>[^"]+)"'
+
+# Things release issues mention that this tool does not deploy (the AI lists them under `ignored`)
+unmanaged: 后台（Cloudflare Pages）、移动端、测试环境
+
+# Only used when the AI endpoint is down: the word before the version in the issue title → app.
+title_fallback:
+  aliases:                                   # first match wins
+    - ['(?<![\w-])(api|backend)(?![\w-])', api-prod]
+    - ['(?<![\w-])(web|www)(?![\w-])', web-prod]
+    - ['gpu|inference', gpu-worker]
+  companions:                                # ride along with another app's tag when the title says so
+    - {app: cms-prod, with: web-prod, mention: 'cms', when: 'web\s*(和|\+|与|and)\s*cms|cms\s*都'}

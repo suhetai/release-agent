@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""release-agent CLI.
+
+  ra serve                     run the server (127.0.0.1:8791)
+  ra ls [-a]                   tasks (-a: include hidden ones)
+  ra show ABC-123             one task: extracted tags, git edits, Argo diff, sync state
+  ra push ABC-123             push the shown git edits (asks first)
+  ra diff ABC-123 APP         (re)compute the Argo diff for an app
+  ra sync ABC-123 APP         sync after showing the diff (asks first)
+  ra fix ABC-123 APP=TAG ...  override what the AI extracted (ra fix ABC-123 --clear to undo)
+  ra extract ABC-123          dry run: extract from Linear and print, without the server
+  ra check                     every tag locator hits exactly one line on origin/main
+"""
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from release_agent.config import load_env  # noqa: E402
+
+URL = os.environ.get("RA_URL", "http://127.0.0.1:8791")
+C = {"r": "\033[31m", "g": "\033[32m", "y": "\033[33m", "b": "\033[34m", "d": "\033[2m", "x": "\033[0m"}
+STATE = {"planned": ("y", "待推送"), "pushed": ("b", "待同步"), "syncing": ("b", "同步中"), "done": ("g", "已上线"),
+         "older": ("d", "比线上旧")}
+
+
+def api(method, path, body=None):
+    tok = load_env().get("RA_TOKEN", "")
+    req = urllib.request.Request(URL + path, method=method, data=json.dumps(body or {}).encode() if method == "POST" else None,
+                                 headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def c(color, s):
+    return f"{C[color]}{s}{C['x']}" if sys.stdout.isatty() else str(s)
+
+
+def task(ident):
+    _, s = api("GET", "/api/state")
+    t = next((t for t in s["tasks"] if t["identifier"] == ident), None)
+    if not t:
+        sys.exit(f"{ident} 不在任务里（未指派给你 / 已关闭 / 超过 21 天）")
+    return t
+
+
+def show_diff(d, indent="    "):
+    if not d:
+        return
+    diff = d["diff"]
+    print(f"{indent}Argo diff {c('d', diff['id'])} @ {d['rev'][:8]}  其他变更 {c('r' if diff['unexpected'] else 'g', diff['unexpected'])} 个资源")
+    if not diff["resources"]:
+        print(f"{indent}  （没有差异）")
+    for r in diff["resources"]:
+        name = f"{r['kind']}/{r['name']}"
+        imgs = list(zip(r["images"]["old"], r["images"]["new"])) or [(None, x) for x in r["images"]["new"]]
+        tag = lambda x: x.rsplit(':', 1)[-1] if x else '∅'
+        if r["flag"] == "image":
+            print(f"{indent}  {c('g', '●')} {name}  " + ", ".join(f"{tag(a)} → {c('g', tag(b))}" for a, b in imgs))
+            continue
+        label = {"create": "新建", "delete": c("r", "删除"), "replicas": "副本数", "other": "其他"}[r["flag"]]
+        print(f"{indent}  {c('y', '▲')} {name}  [{label}]", end="")
+        if r["replicas"]["old"] or r["replicas"]["new"]:
+            print(f"  replicas {'/'.join(r['replicas']['old']) or '∅'} → {c('y', '/'.join(r['replicas']['new']) or '∅')}", end="")
+        if imgs:
+            print("  " + ", ".join(f"{tag(a)} → {tag(b)}" for a, b in imgs), end="")
+        print()
+        for l in r["unexpected"][:8]:
+            print(f"{indent}      {c('d', l)}")
+        more = len(r["unexpected"]) - 8
+        if more > 0:
+            print(f"{indent}      {c('d', f'… 另 {more} 行')}")
+
+
+def show(t, full=True):
+    head = f"{c('b', t['identifier'])} {t['title'][:70]}  [{t['status']}{' 回滚' if t['rollback'] else ''}]"
+    print(head)
+    if not full:
+        for i in t["items"]:
+            col, lab = STATE.get(i["state"], ("d", i["state"]))
+            frm = i['git_tag'] if i['state'] == 'planned' else ','.join(i['live_tags'])
+            print(f"    {i['app']:30s} {frm or '?':>9} → {i['tag']:<9} {c(col, lab)}")
+        return
+    print(f"  {c('d', t['url'])}")
+    ex = t["extraction"]
+    print(f"  提取：{ex.get('model') or c('y', '标题规则')} {ex.get('seconds') or ''}s{'  (手动覆盖)' if t['override'] else ''}")
+    for k, lab in (("notes", "注意"), ("ignored", "不归本工具"), ("problems", "问题")):
+        if ex.get(k):
+            print(f"  {lab}：{c('y', ex[k])}")
+    for n, i in enumerate(t["items"], 1):
+        col, lab = STATE.get(i["state"], ("d", i["state"]))
+        ev = "" if i.get("evidence_ok") else c("y", " (依据未在原文找到)")
+        print(f"\n  {n}. {c('b', i['app'])}  {i['git_tag']} → {c('g', i['tag'])}  线上 {','.join(i['live_tags']) or '-'}  {c(col, lab)}{ev}")
+        print(f"     依据：{c('d', (i.get('evidence') or '')[:120])}")
+        img = i.get("image")
+        if img:
+            col = {"ok": "g", "missing": "r", "unknown": "y"}.get(img["status"], "d")
+            lab = {"ok": "镜像都在", "missing": "镜像不存在", "unknown": "镜像未检查", "pending": "镜像检查中"}[img["status"]]
+            extra = ", ".join(img["missing"] or img["unknown"])
+            print(f"     {c(col, lab)} {c('d', extra)} {c('d', img.get('detail') or '')}")
+        if i.get("busy"):
+            print(f"     {c('b', '… ' + i['busy'])}")
+        if i.get("error"):
+            print(f"     {c('r', i['error'])}")
+        show_diff(i.get("diff"), "     ")
+        if i.get("sync"):
+            p = i["sync"].get("progress") or {}
+            print(f"     sync：{i['sync'].get('result') or '进行中'}  phase={p.get('phase')} health={p.get('health')} workloads={p.get('workloads')}")
+    plan = t["plan"]
+    if plan["edits"]:
+        print(f"\n  Git 改动（{c('d', plan['id'])}）：")
+        for e in plan["edits"]:
+            print(f"    {e['repo']}/{e['file']}:{e['line']}")
+            print(f"      {c('r', '- ' + e['old_line'].strip())}")
+            print(f"      {c('g', '+ ' + e['new_line'].strip())}")
+    if plan["error"]:
+        print(f"  {c('r', plan['error'])}")
+    if t.get("error"):
+        print(f"  {c('r', t['error'])}")
+
+
+def confirm(msg):
+    return input(f"{msg} 输入 yes 确认：").strip() == "yes"
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__)
+        return
+    cmd = a[0]
+    if cmd == "serve":
+        from release_agent.server import serve
+        serve()
+    elif cmd == "ls":
+        _, s = api("GET", "/api/state")
+        for k, v in (s.get("errors") or {}).items():
+            print(c("r", f"[{k}] {v}"))
+        hidden = 0
+        for t in s["tasks"]:
+            hidden += not t["visible"]
+            if t["visible"] or "-a" in a:
+                show(t, full=False)
+        print(c("d", f"\n{hidden} 张已完成/非发版/过时的 issue {'（已显示）' if '-a' in a else '未显示（ra ls -a）'}"))
+    elif cmd == "show":
+        show(task(a[1]))
+    elif cmd == "push":
+        t = task(a[1])
+        show(t)
+        if not t["plan"]["id"]:
+            sys.exit("没有待推送的改动")
+        if confirm("\n推送以上 Git 改动？"):
+            code, r = api("POST", f"/api/tasks/{a[1]}/push", {"plan_id": t["plan"]["id"]})
+            print(code, json.dumps(r, ensure_ascii=False)[:500])
+            if code == 200:
+                print("已推送，正在后台计算 Argo diff：ra show", a[1])
+    elif cmd == "diff":
+        code, r = api("POST", f"/api/tasks/{a[1]}/apps/{a[2]}/diff")
+        if code != 200:
+            sys.exit(f"{code} {r}")
+        show(task(a[1]))
+    elif cmd == "sync":
+        ident, app = a[1], a[2]
+        t = task(ident)
+        it = next(i for i in t["items"] if i["app"] == app)
+        if not it.get("diff"):
+            code, r = api("POST", f"/api/tasks/{ident}/apps/{app}/diff")
+            if code != 200:
+                sys.exit(f"{code} {r}")
+            it = next(i for i in task(ident)["items"] if i["app"] == app)
+        print(f"{app}: {it['git_tag']} 线上 {it['live_tags']} → {it['tag']}")
+        show_diff(it["diff"], "  ")
+        if not confirm(f"\n同步 {app}？"):
+            return
+        code, r = api("POST", f"/api/tasks/{ident}/apps/{app}/sync", {"diff_id": it["diff"]["diff"]["id"]})
+        if code != 202:
+            sys.exit(f"{code} {json.dumps(r, ensure_ascii=False)[:800]}")
+        while True:
+            time.sleep(4)
+            it = next(i for i in task(ident)["items"] if i["app"] == app)
+            w = it.get("sync") or {}
+            p = w.get("progress") or {}
+            print(f"\r  phase={p.get('phase')} health={p.get('health')} workloads={p.get('workloads')} live={p.get('live_tags')}   ", end="", flush=True)
+            if w.get("done"):
+                print(f"\n结果：{w['result']}")
+                break
+    elif cmd == "fix":
+        ident = a[1]
+        body = {"releases": None} if "--clear" in a else {"releases": [dict(zip(("app", "tag"), x.split("=", 1))) for x in a[2:]]}
+        print(api("POST", f"/api/tasks/{ident}/override", body))
+        show(task(ident))
+    elif cmd == "extract":
+        from release_agent import config, extract, linear
+        env = config.load_env()
+        svc = config.load_services()
+        i = linear.Linear(env["LINEAR_API_KEY"]).issue(a[1])
+        print(json.dumps(extract.extract(env, svc, linear.issue_text(i)), ensure_ascii=False, indent=2))
+    elif cmd == "check":
+        from release_agent import config, gitops
+        svc = config.load_services()
+        repos = gitops.Repos(svc)
+        for n in svc.repos:
+            repos.fetch(n)
+        bad = 0
+        for app, info in repos.current_tags().items():
+            bad += "error" in info
+            print(f"{'FAIL' if 'error' in info else 'ok  '} {app:30s} {info}")
+        sys.exit(1 if bad else 0)
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()

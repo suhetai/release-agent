@@ -1,0 +1,153 @@
+import AppKit
+import SwiftUI
+
+/// Borderless panel that floats above the menu bar on every Space and never steals focus from the app you're in.
+final class FloatingPanel: NSPanel {
+    convenience init() {
+        self.init(contentRect: NSRect(x: 0, y: 0, width: 200, height: 28),
+                  styleMask: [.borderless, .nonactivatingPanel],
+                  backing: .buffered, defer: false)
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true   // only text fields make it key
+        isMovable = false               // we move it ourselves, horizontally only
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false               // SwiftUI draws the paper's shadow
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Keeps the panel glued to the top edge of a screen; the user drags it left/right only.
+@MainActor
+final class PanelController: ObservableObject {
+
+    let panel = FloatingPanel()
+    @Published private(set) var expanded = false
+    @Published var paperVisible = false      // drives the SwiftUI drop animation
+    @Published var maxPaperHeight: CGFloat = 600
+
+    private var centerX: CGFloat = 0          // global x of the tab's center
+    private var screen: NSScreen
+    private var dragOffset: CGFloat?
+    private var contentHeight: CGFloat = 200
+
+    init() {
+        let d = UserDefaults.standard
+        screen = NSScreen.screens.first { $0.localizedName == d.string(forKey: "screen") } ?? NSScreen.main ?? NSScreen.screens[0]
+        let ratio = CGFloat(d.object(forKey: "xRatio") as? Double ?? 0.72)
+        centerX = screen.frame.minX + screen.frame.width * ratio
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.screensChanged() }
+        }
+    }
+
+    func show<V: View>(_ root: V) {
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []   // we size the window; don't let SwiftUI resize it
+        panel.contentView = host
+        layout()
+        panel.orderFrontRegardless()
+    }
+
+    // MARK: expand / collapse
+
+    func toggle() { expanded ? collapse() : expand() }
+
+    func expand() {
+        guard !expanded else { return }
+        expanded = true
+        layout()
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.72)) { paperVisible = true }
+    }
+
+    func collapse() {
+        guard expanded else { return }
+        withAnimation(.easeIn(duration: 0.22)) { paperVisible = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
+            guard let self, !self.paperVisible else { return }
+            self.expanded = false
+            self.layout()
+        }
+    }
+
+    /// SwiftUI reports how tall the mouth (list + its chrome) wants to be.
+    func setContentHeight(_ h: CGFloat) {
+        guard abs(h - contentHeight) > 1 else { return }
+        contentHeight = h
+        // Resize outside the current SwiftUI update pass.
+        DispatchQueue.main.async { [weak self] in
+            if self?.expanded == true { self?.layout() }
+        }
+    }
+
+    // MARK: dragging (called from the tab's DragGesture)
+
+    func dragChanged() {
+        let mouse = NSEvent.mouseLocation
+        if dragOffset == nil { dragOffset = mouse.x - centerX }
+        if let s = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? NSScreen.screens.first(where: { $0.frame.minX <= mouse.x && mouse.x < $0.frame.maxX }) {
+            screen = s
+        }
+        centerX = mouse.x - (dragOffset ?? 0)
+        layout(avoidNotch: false)
+    }
+
+    func dragEnded() {
+        dragOffset = nil
+        layout()
+        let d = UserDefaults.standard
+        d.set(screen.localizedName, forKey: "screen")
+        d.set(Double((centerX - screen.frame.minX) / screen.frame.width), forKey: "xRatio")
+    }
+
+    // MARK: geometry
+
+    private func screensChanged() {
+        if !NSScreen.screens.contains(screen) {
+            let ratio = CGFloat(UserDefaults.standard.object(forKey: "xRatio") as? Double ?? 0.72)
+            screen = NSScreen.main ?? NSScreen.screens[0]
+            centerX = screen.frame.minX + screen.frame.width * ratio
+        }
+        layout()
+    }
+
+    /// The notch as a global x range, if this screen has one.
+    private func notchRange(_ s: NSScreen) -> ClosedRange<CGFloat>? {
+        guard s.safeAreaInsets.top > 0, let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea else { return nil }
+        let lo = s.frame.minX + l.width, hi = s.frame.maxX - r.width
+        return lo < hi ? lo...hi : nil
+    }
+
+    func layout(avoidNotch: Bool = true) {
+        let f = screen.frame
+        let tab = Geo.closed
+        let maxH = max(200, screen.visibleFrame.height * 0.82)
+        if abs(maxH - maxPaperHeight) > 1 { maxPaperHeight = maxH }
+        let width = expanded ? Geo.paperWidth : tab.width
+        let height = expanded ? min(contentHeight, maxPaperHeight) + 16 : tab.height   // open cat + its shadow
+
+        // Keep the tab itself on screen and out from under the notch.
+        var cx = min(max(centerX, f.minX + tab.width / 2), f.maxX - tab.width / 2)
+        if avoidNotch, let n = notchRange(screen), cx + tab.width / 2 > n.lowerBound, cx - tab.width / 2 < n.upperBound {
+            cx = (cx < (n.lowerBound + n.upperBound) / 2) ? n.lowerBound - tab.width / 2 - 4 : n.upperBound + tab.width / 2 + 4
+        }
+        if dragOffset == nil { centerX = cx }   // while dragging, keep following the mouse
+
+        // The open cat is wider than the closed head; slide it so it stays on screen while the head stays put.
+        var x = cx - width / 2
+        x = min(max(x, f.minX), f.maxX - width)
+        panel.setFrame(NSRect(x: x, y: f.maxY - height, width: width, height: height), display: true)
+        let off = cx - (x + width / 2)
+        if abs(off - tabOffsetX) > 0.5 { tabOffsetX = off }
+    }
+
+    /// How far the tab sits from the panel's center (when the paper had to shift at a screen edge).
+    @Published var tabOffsetX: CGFloat = 0
+}

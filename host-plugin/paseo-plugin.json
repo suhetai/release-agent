@@ -1,0 +1,7 @@
+{
+  "id": "release-agent-host",
+  "name": "Release agent host",
+  "description": "Runs the release-agent server (127.0.0.1:8791) for as long as the Paseo daemon runs",
+  "media": [],
+  "requirements": { "paseo": ">=0.15.3" }
+}
