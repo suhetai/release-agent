@@ -18,6 +18,8 @@ ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
 ])
+# Cloudflare in front of a registry blocks Python's default User-Agent ("error code: 1010")
+UA = "release-agent/1.0"
 RECHECK_MISSING = 30   # seconds: a missing tag may finish building any minute
 
 
@@ -35,7 +37,7 @@ class Registry:
             return tok[0]
         user, _, pw = self.creds[host].partition(":")
         q = urllib.parse.urlencode({"service": "harbor-registry", "scope": f"repository:{repo}:pull"})
-        req = urllib.request.Request(f"https://{host}/service/token?{q}", headers={
+        req = urllib.request.Request(f"https://{host}/service/token?{q}", headers={"User-Agent": UA,
             "Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()})
         with urllib.request.urlopen(req, timeout=15) as r:
             d = json.load(r)
@@ -50,7 +52,8 @@ class Registry:
             return {"exists": None, "detail": f"没有 {host} 的凭据"}
         try:
             req = urllib.request.Request(f"https://{host}/v2/{repo}/manifests/{urllib.parse.quote(tag)}", method="HEAD",
-                                         headers={"Authorization": f"Bearer {self._token(host, repo)}", "Accept": ACCEPT})
+                                         headers={"Authorization": f"Bearer {self._token(host, repo)}", "Accept": ACCEPT,
+                                                  "User-Agent": UA})
             try:
                 with urllib.request.urlopen(req, timeout=15):
                     return {"exists": True, "detail": ""}
