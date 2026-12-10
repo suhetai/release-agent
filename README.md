@@ -60,7 +60,7 @@ cp services.example.yaml services.yaml       # 描述你的应用：仓库、tag
 ```bash
 ./ra ls                     # 当前任务
 ./ra show ABC-123           # 提取结果、Git 改动、Argo diff、同步状态
-./ra push ABC-123           # 推送 Git 改动（会先问）
+./ra push ABC-123 [api-prod]  # 推送 Git 改动（会先问）；带应用名只推这几个
 ./ra sync ABC-123 api-prod  # 看 Argo diff 后同步（会先问）
 ./ra fix ABC-123 api-prod=2.4.1   # 手动纠正 AI 的结果；--clear 撤销
 ./ra extract ABC-123        # 只跑一遍提取，不经过服务端

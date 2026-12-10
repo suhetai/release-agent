@@ -4,7 +4,7 @@
   ra serve                     run the server (127.0.0.1:8791)
   ra ls [-a]                   tasks (-a: include hidden ones)
   ra show ABC-123             one task: extracted tags, git edits, Argo diff, sync state
-  ra push ABC-123             push the shown git edits (asks first)
+  ra push ABC-123 [app ...]   push the shown git edits, or only these apps' (asks first)
   ra diff ABC-123 APP         (re)compute the Argo diff for an app
   ra sync ABC-123 APP         sync after showing the diff (asks first)
   ra fix ABC-123 APP=TAG ...  override what the AI extracted (ra fix ABC-123 --clear to undo)
@@ -155,8 +155,15 @@ def main():
         show(t)
         if not t["plan"]["id"]:
             sys.exit("没有待推送的改动")
-        if confirm("\n推送以上 Git 改动？"):
-            code, r = api("POST", f"/api/tasks/{a[1]}/push", {"plan_id": t["plan"]["id"]})
+        body = {"plan_id": t["plan"]["id"]}
+        if a[2:]:
+            planned = {i["app"]: i.get("plan_id") for i in t["items"] if i["state"] == "planned"}
+            bad = [x for x in a[2:] if not planned.get(x)]
+            if bad:
+                sys.exit(f"不是待推送的应用：{' '.join(bad)}（待推送：{' '.join(planned) or '无'}）")
+            body = {"apps": {x: planned[x] for x in a[2:]}}
+        if confirm(f"\n推送{'、'.join(a[2:]) + ' 的' if a[2:] else '以上'} Git 改动？"):
+            code, r = api("POST", f"/api/tasks/{a[1]}/push", body)
             print(code, json.dumps(r, ensure_ascii=False)[:500])
             if code == 200:
                 print("已推送，正在后台计算 Argo diff：ra show", a[1])

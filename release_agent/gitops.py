@@ -106,14 +106,20 @@ class Repos:
         return hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
 
     # ---- writing ----
-    def push(self, releases, approved_plan_id, message_for):
-        """Re-plan on a fresh origin/main; push only if it is exactly what was approved.
+    def push(self, releases, approved, message_for):
+        """Re-plan on a fresh origin/main; push only if it is exactly what was approved: one plan_id for all the
+        edits, or {app: plan_id} per app (pushing some apps of a release ahead of the others).
         message_for(repo, edits) -> commit message. Returns {repo: sha}."""
         repos = sorted({self.services.apps[r["app"]].repo for r in releases})
         for name in repos:
             self.fetch(name)
         edits = self.plan(releases)
-        if self.plan_id(edits) != approved_plan_id:
+        if isinstance(approved, dict):
+            ok = set(approved) == {r["app"] for r in releases} and all(
+                self.plan_id([e for e in edits if e["app"] == app]) == pid for app, pid in approved.items())
+        else:
+            ok = self.plan_id(edits) == approved
+        if not ok:
             raise StalePlan(edits)
         shas = {}
         for name in repos:

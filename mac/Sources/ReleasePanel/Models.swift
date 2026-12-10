@@ -57,6 +57,7 @@ struct Item: Decodable, Identifiable {
     var busy: String?
     var error: String?
     var image: ImageCheck?
+    var planId: String?         // planned items: approval id of just this app's edits (push it ahead of the rest)
 
     var id: String { app }
     var imageMissing: Bool { image?.status == "missing" }

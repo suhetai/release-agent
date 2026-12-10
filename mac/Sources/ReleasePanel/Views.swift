@@ -377,16 +377,42 @@ struct GitSection: View {
     @ObservedObject var client: Client
     let task: RTask
     let primary: Bool
+    @State private var skipped: Set<String> = []   // apps the user unticked; missing images are never ticked
+
+    private var planned: [Item] { task.items.filter { $0.state == "planned" } }
+    private func chosen(_ i: Item) -> Bool { !i.imageMissing && !skipped.contains(i.app) && i.planId != nil }
+    private var selected: [Item] { planned.filter(chosen) }
 
     var body: some View {
+        let multi = planned.count > 1
         VStack(alignment: .leading, spacing: 6) {
-            Text("① Git 改动").font(.system(size: 11, weight: .bold)).foregroundColor(Palette.faint)
-            ForEach(task.plan.edits) { e in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(e.repo)/\(e.file):\(e.line)").font(.system(size: 10)).foregroundColor(Palette.faint)
-                    DiffLine(sign: "-", text: e.oldLine, color: Palette.red)
-                    DiffLine(sign: "+", text: e.newLine, color: Palette.green)
+            Text(multi ? "① Git 改动（可以只推其中几个）" : "① Git 改动")
+                .font(.system(size: 11, weight: .bold)).foregroundColor(Palette.faint)
+            ForEach(planned) { i in
+                let edits = task.plan.edits.filter { $0.app == i.app }
+                VStack(alignment: .leading, spacing: 3) {
+                    if multi {
+                        HStack(spacing: 6) {
+                            Toggle(isOn: Binding(get: { chosen(i) },
+                                                 set: { on in if on { skipped.remove(i.app) } else { skipped.insert(i.app) } })) {
+                                Text(i.app).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(i.imageMissing || i.planId == nil)
+                            if i.imageMissing {
+                                Text("镜像未就绪，先不推").font(.system(size: 10)).foregroundColor(Palette.red)
+                            }
+                        }
+                    }
+                    ForEach(edits) { e in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(e.repo)/\(e.file):\(e.line)").font(.system(size: 10)).foregroundColor(Palette.faint)
+                            DiffLine(sign: "-", text: e.oldLine, color: Palette.red)
+                            DiffLine(sign: "+", text: e.newLine, color: Palette.green)
+                        }
+                    }
                 }
+                .opacity(multi && !chosen(i) ? 0.4 : 1)
             }
             HStack {
                 if let b = task.busy {
@@ -394,11 +420,14 @@ struct GitSection: View {
                     Text("\(b)中…").font(.system(size: 11)).foregroundColor(Palette.faint)
                 }
                 Spacer()
-                let push = Button { Task { await client.push(task) } } label: {
-                    Text("确认推送").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 6)
+                let some = selected.count < planned.count
+                let push = Button { Task { await client.push(task, only: some ? selected : nil) } } label: {
+                    Text(some ? "推送已选 \(selected.count)/\(planned.count)" : "确认推送")
+                        .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(task.plan.id == nil || task.busy != nil || task.items.contains { $0.state == "planned" && $0.imageMissing })
+                .disabled(task.plan.id == nil || task.busy != nil || selected.isEmpty)
+                .help(some ? "只推送勾选的：\(selected.map(\.app).joined(separator: "、"))" : "")
                 if primary { push.keyboardShortcut(.return, modifiers: .command).help("⌘↩") } else { push }
             }
         }

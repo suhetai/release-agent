@@ -83,7 +83,7 @@ def make_handler(engine, token):
                 if m:
                     ident, act = m.groups()
                     if act == "push":
-                        return self._json(200, {"shas": engine.push(ident, b["plan_id"])})
+                        return self._json(200, {"shas": engine.push(ident, b.get("plan_id"), b.get("apps"))})
                     if act in ("dismiss", "undismiss"):
                         engine.dismiss(ident, act == "dismiss")
                         return self._json(200, {"ok": True})

@@ -191,6 +191,9 @@ class Engine:
                 edits = self.repos.plan(planned)
             except Exception as e:
                 plan_err = str(e)[:300]
+        for i in planned:   # per-app approval, to push one app of the release ahead of the others
+            mine = [e for e in edits if e["app"] == i["app"]]
+            i["plan_id"] = gitops.Repos.plan_id(mine) if mine else None
         states = {i["state"] for i in items}
         ex = row["extraction"] or {}
         if states & {"planned", "pushed", "syncing"}:
@@ -253,12 +256,21 @@ class Engine:
             self.busy.pop(key, None)
             self.changed()
 
-    def push(self, ident, plan_id):
+    def push(self, ident, plan_id=None, apps=None):
+        """Push the release's Git edits: all of them (plan_id = task plan id), or only some apps
+        (apps = {app: that item's plan_id})."""
         row = self._row(ident)
         t = self.task(row)
         planned = [i for i in t["items"] if i["state"] == "planned"]
+        if apps:
+            unknown = set(apps) - {i["app"] for i in planned}
+            if unknown:
+                raise Conflict(f"不是待推送的应用：{'、'.join(sorted(unknown))}", {"task": t})
+            planned = [i for i in planned if i["app"] in apps]
         if not planned:
             raise Conflict("没有待推送的改动", {"task": t})
+        approved = dict(apps) if apps else plan_id
+        names = {i["app"] for i in planned}
 
         def message(repo, edits):
             apps = list(dict.fromkeys(f"{e['app']} {e['new_tag']}" for e in edits))
@@ -268,11 +280,11 @@ class Engine:
         def go():
             self._require_images(planned)
             try:
-                shas = self.repos.push(planned, plan_id, message)
+                shas = self.repos.push(planned, approved, message)
             except gitops.StalePlan as e:
                 raise Conflict("远端已变化，请重新确认改动", {"edits": e.plan, "id": gitops.Repos.plan_id(e.plan)})
             self.store.log(ident, ",".join(i["app"] for i in planned), "push", "ok", shas=shas,
-                           edits=t["plan"]["edits"])
+                           edits=[e for e in t["plan"]["edits"] if e["app"] in names])
             for name, sha in shas.items():
                 self.world["head"][name] = sha
             self.world["git"] = self.repos.current_tags()

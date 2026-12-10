@@ -110,9 +110,18 @@ final class Client: ObservableObject {
         }
     }
 
-    func push(_ t: RTask) async {
-        guard let id = t.plan.id else { return }
-        await post("/api/tasks/\(t.identifier)/push", ["plan_id": id])
+    /// Push all of the release's Git edits, or only `only` (some apps ahead of the others).
+    func push(_ t: RTask, only: [Item]? = nil) async {
+        let planned = t.items.filter { $0.state == "planned" }
+        if let only, only.count < planned.count {
+            var apps: [String: String] = [:]
+            for i in only { if let id = i.planId { apps[i.app] = id } }
+            guard !apps.isEmpty else { return }
+            await post("/api/tasks/\(t.identifier)/push", ["apps": apps])
+        } else {
+            guard let id = t.plan.id else { return }
+            await post("/api/tasks/\(t.identifier)/push", ["plan_id": id])
+        }
     }
 
     func diff(_ t: RTask, _ i: Item) async {
