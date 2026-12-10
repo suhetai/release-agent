@@ -46,10 +46,10 @@ BODY = f"""
 <li><b>2</b><span>AI 读 issue，提取应用和 image tag<em>依据要能在原文找到；AI 挂了按标题规则兜底</em></span></li>
 <li><b>3</b><span>自动改 GitOps 仓库里的 tag 行，只显示变更行<em>确认后推送；远端变了就拒绝，重新确认</em></span></li>
 <li><b>4</b><span>显示 Argo diff，镜像以外的变更单独标出<em>按住 1 秒同步；diff 变了就拒绝</em></span></li>
-<li><b>5</b><span>盯 rollout 到 Healthy，镜像不存在不让发<em>猫头贴在屏幕顶边，有任务时自动张嘴</em></span></li>
+<li><b>5</b><span>盯 rollout 到 Healthy，镜像不存在不让发<em>猫头随意拖放，有任务时自动张嘴</em></span></li>
 </ul>
 <div class="closed"><img src="{(ART / 'cat-closed.png').as_uri()}"><div class="badge">2</div></div>
-<div class="lbl" style="left:595px;top:72px;width:215px">闭嘴：贴在屏幕顶边<br>左右拖动 · 角标 = 待发任务</div>
+<div class="lbl" style="left:595px;top:72px;width:215px">闭嘴：拖到哪都行<br>贴顶边会吸附 · 角标 = 待发任务</div>
 <div class="arrow" style="left:880px;top:170px">➜</div>
 <div class="lbl" style="left:830px;top:240px;width:170px">点猫头张嘴<br>发版任务在嘴里</div>
 <div class="open"><div class="inner">

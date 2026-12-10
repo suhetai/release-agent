@@ -29,13 +29,13 @@ struct RootView: View {
             if ctrl.expanded {
                 MouthView(client: client, ctrl: ctrl)
                     .scaleEffect(head ? 1 : 1 / grow, anchor: .top)
-                    .offset(x: head ? 0 : ctrl.tabOffsetX)
+                    .offset(head ? .zero : ctrl.tabOffset)
                     .opacity(head ? 1 : 0)
             }
             CatTab(client: client, ctrl: ctrl)
                 .frame(width: Geo.closed.width, height: Geo.closed.height)
                 .scaleEffect(head ? grow : 1, anchor: .top)
-                .offset(x: head ? 0 : ctrl.tabOffsetX)
+                .offset(head ? .zero : ctrl.tabOffset)
                 .opacity(head ? 0 : 1)
                 .allowsHitTesting(!ctrl.expanded)
             if ctrl.expanded {
@@ -44,7 +44,7 @@ struct RootView: View {
                 Color.clear
                     .frame(width: Geo.mouthWidth, height: Geo.headHeight - 8)
                     .modifier(CatControls(client: client, ctrl: ctrl))
-                    .help("单击闭嘴 · 双击保持张嘴 · 左右拖动")
+                    .help("单击闭嘴 · 双击保持张嘴 · 拖到任意位置")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -102,7 +102,7 @@ struct CatTab: View {
         if hasErrors { return "服务端有异常，点开看看" }
         if syncing { return "同步中" }
         if !active.isEmpty { return "\(active.count) 个发版任务：单击张嘴，双击张嘴并保持" }
-        return "没有发版任务 · 单击张嘴（鼠标移开就闭上）· 双击保持张嘴 · 左右拖动 · 右键菜单"
+        return "没有发版任务 · 单击张嘴（鼠标移开就闭上）· 双击保持张嘴 · 拖到任意位置 · 右键菜单"
     }
 
     var body: some View {

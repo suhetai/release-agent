@@ -51,6 +51,7 @@ enum Geo {
     private static var t: CatTheme { CatTheme.current }
     static let closedWidth: CGFloat = 124
     static var closed: CGSize { CGSize(width: closedWidth, height: (closedWidth * t.closedAspect).rounded()) }
+    static let topSnap: CGFloat = 16                     // dragged this close to the top edge, the head sticks to it
     static let tabMargin: CGFloat = 10                   // transparent room around the closed head (badge, bounce)
     static let paperWidth: CGFloat = 500                 // window width when open
     static let mouthWidth: CGFloat = 480
