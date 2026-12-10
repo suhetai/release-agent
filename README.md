@@ -2,7 +2,13 @@
 
 ![intro](docs/intro.png)
 
-开发在 Linear 上建一张发版 issue 指派给你。release-agent 读这张 issue，找出要发哪些应用、用哪个镜像 tag，去 GitOps 仓库里改好 tag。你在 Mac 屏幕顶边的猫嘴里确认 diff、推送、看 Argo diff、按住同步，然后等它盯着 rollout 到 Healthy。
+现如今，很多运维工作都是交给claude，Devops工程师大部份的工作时间都是在某个AI的Harness中聊天！为了不让“发版”这个事情分散我们的注意力，发版猫把一些繁琐手工操作给省略，最大程度的减轻运维人员的心智。
+
+在我的case中：我的发版流程是：开发提linear issue并assign运维 -> 运维看issue拿到目标image tag -> 运维确定镜像打包完成->运维改giops仓库 -> 运维打开argocd WEB（有时候还要重新过登录）-> 找到目标应用 -> Sync....
+有了发版猫后：
+运维人员无需跳转到linear页面，确定镜像页面，gitops仓库页面和argocd页面！发版任务来了发版猫会张开他的嘴巴，你只需要点点按钮通过审批即可完成发版，不在需要从你的工作窗口中抽离一大部份时间去处理这个重复的发版事情！
+ 
+发版猫会做这些事：开发在 Linear 上建一张发版 issue 指派给你。release-agent 读这张 issue，找出要发哪些应用、用哪个镜像 tag，去 GitOps 仓库里改好 tag。你在 Mac 屏幕顶边的猫嘴里确认 diff、推送、看 Argo diff、按住同步，然后等它盯着 rollout 到 Healthy。
 
 ```
 Linear ──30s 轮询──▶ ra serve（服务端，127.0.0.1:8791）
