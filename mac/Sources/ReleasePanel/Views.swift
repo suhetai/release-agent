@@ -180,7 +180,8 @@ struct MouthView: View {
             // fills the mouth; uncovered from the top as the jaw drops
             .modifier(JawReveal(mouth: mouthH, p: jaw))
             .padding(.top, Geo.contentTop)
-            .padding(.horizontal, Geo.contentSide)
+            .padding(.leading, Geo.contentLeading)
+            .padding(.trailing, Geo.contentTrailing)
             CatFangs(height: mouthH, jaw: jaw)
         }
         .frame(width: Geo.mouthWidth, height: mouthH, alignment: .top)
@@ -189,6 +190,10 @@ struct MouthView: View {
         .onPreferenceChange(HeightKey.self) { h in
             contentHeight = h
             let s = max(40, min(h, ctrl.maxPaperHeight - Geo.openChrome))
+            ctrl.setContentHeight(max(Geo.minMouth, s + Geo.openChrome))
+        }
+        .onChange(of: ctrl.theme) { _ in   // another cat, another mouth size for the same list
+            let s = max(40, min(contentHeight, ctrl.maxPaperHeight - Geo.openChrome))
             ctrl.setContentHeight(max(Geo.minMouth, s + Geo.openChrome))
         }
         .onExitCommand { ctrl.collapse() }
@@ -201,6 +206,10 @@ struct MouthView: View {
                 Text("同步于 \(ago(p))").font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
             }
             Spacer()
+            Button { ctrl.switchTheme() } label: {
+                Image(systemName: "paintpalette").foregroundColor(.white)
+            }
+            .buttonStyle(.borderless).help("换成\(CatTheme.current.next.name)")
             Button { Task { await client.poll() } } label: {
                 Image(systemName: "arrow.clockwise").foregroundColor(.white)
             }

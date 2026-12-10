@@ -5,34 +5,65 @@ import SwiftUI
 // The cat: a closed head glued to the top edge; clicking it opens the mouth and the release list sits inside.
 // Geometry is proportional to each shape's rect, so SwiftUI can animate the head between its two sizes.
 
+/// One cat style: its pictures (Resources/<prefix>-open/-closed/-fangs.png) and where things are in them.
+///
+/// The open picture is cut into five horizontal bands:
+///   head    ears .. upper lip                  fixed
+///   upper   inside of the upper lip, fangs     squashed to 0 when shut, grows to full
+///   throat  throat                             grows to whatever the list needs
+///   lower   tongue, lower fangs, lower lip     squashed to 0 when shut, grows to full
+///   chin    chin                               fixed
+/// Shut = head straight onto the chin (a closed mouth). Every band only stretches vertically, so the cat's
+/// outline stays continuous in every frame of the opening. The -fangs picture is just the fangs, cut the same way
+/// and drawn over the list. All numbers are pixel rows/columns of the open picture.
+struct CatTheme: Equatable {
+    let id: String
+    let name: String
+    let prefix: String
+    let artWidth: CGFloat                   // open picture width, px
+    let closedAspect: CGFloat               // closed picture height / width
+    let headRows: Int, upperRows: Int, lowerRows: Int, chinRows: Int
+    let contentTopRow: CGFloat              // the list starts below the upper lip ...
+    let listBottomRow: CGFloat              // ... and stops this many rows into the lower band
+    let contentLeftCol: CGFloat, contentRightCol: CGFloat   // inside the mouth's edge
+    let headerLeftCol: CGFloat, headerRightCol: CGFloat     // the header row sits between the upper fangs
+    let contentCorner: CGFloat              // points
+
+    static let cream = CatTheme(
+        id: "cream", name: "奶油猫", prefix: "cat", artWidth: 734, closedAspect: 327.0 / 689,
+        headRows: 180, upperRows: 80, lowerRows: 130, chinRows: 48,
+        contentTopRow: 190, listBottomRow: 94, contentLeftCol: 42, contentRightCol: 692,
+        headerLeftCol: 152, headerRightCol: 538, contentCorner: 18)
+    static let black = CatTheme(
+        id: "black", name: "黑猫", prefix: "black", artWidth: 775, closedAspect: 329.0 / 758,
+        headRows: 190, upperRows: 85, lowerRows: 140, chinRows: 47,
+        contentTopRow: 215, listBottomRow: 100, contentLeftCol: 36, contentRightCol: 718,
+        headerLeftCol: 138, headerRightCol: 575, contentCorner: 14)
+    static let all = [cream, black]
+
+    /// The style in use; PanelController switches it and republishes so the views redraw.
+    static var current: CatTheme = all.first { $0.id == UserDefaults.standard.string(forKey: "catTheme") } ?? cream
+
+    var next: CatTheme { Self.all[((Self.all.firstIndex(of: self) ?? 0) + 1) % Self.all.count] }
+}
+
 enum Geo {
-    // closed head = the user's right-hand cat (Resources/cat-closed.png, 689x327 px)
-    static let closed = CGSize(width: 124, height: 59)
+    private static var t: CatTheme { CatTheme.current }
+    static let closedWidth: CGFloat = 124
+    static var closed: CGSize { CGSize(width: closedWidth, height: (closedWidth * t.closedAspect).rounded()) }
     static let tabMargin: CGFloat = 10                   // transparent room around the closed head (badge, bounce)
     static let paperWidth: CGFloat = 500                 // window width when open
-    // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), cut into five horizontal bands:
-    //   head   rows 0-180         ears .. upper lip                    fixed
-    //   upper  rows 180-260       upper lip inside, upper fangs        squashed to 0 when shut, grows to full
-    //   throat rows 260-(end-178) throat                               grows to whatever the list needs
-    //   lower  next 130 rows      tongue, lower fangs, lower lip       squashed to 0 when shut, grows to full
-    //   chin   last 48 rows       chin                                 fixed
-    // Shut = head straight onto the chin (a closed mouth). Every band only stretches vertically, so the cat's
-    // outline stays continuous in every frame of the opening.
-    // Resources/cat-fangs.png = just the four fangs, cut the same way and drawn over the list.
     static let mouthWidth: CGFloat = 480
-    static let artScale: CGFloat = mouthWidth / 734
-    static let headRows = 180, upperRows = 80, lowerRows = 130, chinRows = 48
-    static let headHeight: CGFloat = CGFloat(headRows) * artScale
-    static let listBottomRow: CGFloat = 94               // rows into the lower band where the list stops
-    // the list fills the inside of the mouth: below the upper lip, above the lower lip, inside the pink edge
-    static let contentTop: CGFloat = 190 * artScale
-    static let contentBottom: CGFloat = 84 * artScale
-    static let contentSide: CGFloat = 42 * artScale
-    static let contentCorner: CGFloat = 18
+    static var artScale: CGFloat { mouthWidth / t.artWidth }
+    static var headHeight: CGFloat { CGFloat(t.headRows) * artScale }
+    static var contentTop: CGFloat { t.contentTopRow * artScale }
+    static var contentBottom: CGFloat { (CGFloat(t.lowerRows + t.chinRows) - t.listBottomRow) * artScale }
+    static var contentLeading: CGFloat { t.contentLeftCol * artScale }
+    static var contentTrailing: CGFloat { mouthWidth - t.contentRightCol * artScale }
+    static var contentCorner: CGFloat { t.contentCorner }
     static let headerHeight: CGFloat = 30
-    // the header row sits between the upper fangs (columns 93-141 and 554-589 of the picture)
-    static let headerLeading: CGFloat = 152 * artScale - contentSide
-    static let headerTrailing: CGFloat = mouthWidth - 538 * artScale - contentSide
+    static var headerLeading: CGFloat { t.headerLeftCol * artScale - contentLeading }
+    static var headerTrailing: CGFloat { mouthWidth - t.headerRightCol * artScale - contentTrailing }
     static var openChrome: CGFloat { contentTop + headerHeight + contentBottom }
     static let minMouth: CGFloat = 330
     static let overlap: CGFloat = 24                     // vector fallback only
@@ -40,30 +71,42 @@ enum Geo {
     /// Heights of the five bands at progress p (0 shut, 1 open, a bit over 1 while the spring overshoots).
     static func bands(_ p: CGFloat, mouth: CGFloat) -> [CGFloat] {
         let q = min(max(p, 0), 1), s = artScale
-        let throat = mouth - CGFloat(headRows + upperRows + lowerRows + chinRows) * s
-        return [CGFloat(headRows) * s, CGFloat(upperRows) * s * q, max(0, throat * p),
-                CGFloat(lowerRows) * s * q, CGFloat(chinRows) * s]
+        let throat = mouth - CGFloat(t.headRows + t.upperRows + t.lowerRows + t.chinRows) * s
+        return [CGFloat(t.headRows) * s, CGFloat(t.upperRows) * s * q, max(0, throat * p),
+                CGFloat(t.lowerRows) * s * q, CGFloat(t.chinRows) * s]
     }
 
     /// Bottom edge of the list at progress p: follows the lower lip down. At p = 1 it is mouth - contentBottom.
     static func listBottom(_ p: CGFloat, mouth: CGFloat) -> CGFloat {
         let b = bands(p, mouth: mouth)
-        return b[0] + b[1] + b[2] + listBottomRow * artScale * min(max(p, 0), 1)
+        return b[0] + b[1] + b[2] + t.listBottomRow * artScale * min(max(p, 0), 1)
     }
 }
 
-/// The user's cat pictures, bundled into ReleasePanel.app/Contents/Resources by install.sh.
-enum CatArt {
-    static let closed: NSImage? = image(load("cat-closed"), width: Geo.closed.width)
-    static let open: CatBands? = bands(load("cat-open"))
-    static let fangs: CatBands? = bands(load("cat-fangs"))
+/// The pictures of one theme, bundled into ReleasePanel.app/Contents/Resources by install.sh.
+struct CatArtSet {
+    let closed: NSImage?
+    let open: CatBands?
+    let fangs: CatBands?
+}
 
-    /// The picture cut into Geo's five bands, each drawn into its own frame.
-    private static func bands(_ cg: CGImage?) -> CatBands? {
+enum CatArt {
+    private static var cache: [String: CatArtSet] = [:]
+
+    static var current: CatArtSet {
+        let t = CatTheme.current
+        if let c = cache[t.id] { return c }
+        let set = CatArtSet(closed: image(load("\(t.prefix)-closed"), width: Geo.closedWidth),
+                            open: bands(load("\(t.prefix)-open"), t), fangs: bands(load("\(t.prefix)-fangs"), t))
+        cache[t.id] = set
+        return set
+    }
+
+    /// The picture cut into the theme's five bands, each drawn into its own frame.
+    private static func bands(_ cg: CGImage?, _ t: CatTheme) -> CatBands? {
         guard let cg = cg else { return nil }
         let h = cg.height
-        let cuts = [0, Geo.headRows, Geo.headRows + Geo.upperRows,
-                    h - Geo.lowerRows - Geo.chinRows, h - Geo.chinRows, h]
+        let cuts = [0, t.headRows, t.headRows + t.upperRows, h - t.lowerRows - t.chinRows, h - t.chinRows, h]
         guard cuts == cuts.sorted() else { return nil }
         let parts = (0..<5).compactMap { image(cg, width: Geo.mouthWidth, rows: cuts[$0]..<cuts[$0 + 1]) }
         return parts.count == 5 ? CatBands(parts: parts) : nil
@@ -126,7 +169,7 @@ struct OpenCatArt: View {
     let jaw: CGFloat
 
     var body: some View {
-        if let art = CatArt.open {
+        if let art = CatArt.current.open {
             BandStack(img: art, mouth: height, p: jaw)
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
@@ -142,7 +185,7 @@ struct CatFangs: View {
     let jaw: CGFloat
 
     var body: some View {
-        if let img = CatArt.fangs {
+        if let img = CatArt.current.fangs {
             BandStack(img: img, mouth: height, p: jaw).allowsHitTesting(false)
         }
     }
@@ -171,7 +214,7 @@ struct ClosedCatArt: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if let img = CatArt.closed {
+            if let img = CatArt.current.closed {
                 Image(nsImage: img).resizable().interpolation(.high)
                     .saturation(asleep ? 0.1 : 1)
                     .opacity(asleep ? 0.75 : 1)
