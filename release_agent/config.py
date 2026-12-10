@@ -21,7 +21,9 @@ def load_env():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, v = line.split("=", 1)
-                    env[k.strip()] = v.strip().strip('"').strip("'")
+                    v = v.strip().strip('"').strip("'")
+                    if v:  # a blank `KEY=` (e.g. a failed `$(...)`) must not wipe an earlier value
+                        env[k.strip()] = v
     env.update({k: v for k, v in os.environ.items() if k.startswith(("AI_", "LINEAR_", "ARGOCD_", "RA_"))})
     return env
 
