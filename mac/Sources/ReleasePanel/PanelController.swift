@@ -31,6 +31,12 @@ final class PanelController: ObservableObject {
     // Opening is two steps: the closed head grows into the open cat's head (headOpen), then the jaw drops (jawOpen).
     @Published var headOpen = false
     @Published var jawOpen = false
+    // Single click opens the mouth until the mouse leaves the cat; a double click keeps it open.
+    @Published var pinned = false
+    private var hoverTimer: Timer?
+    private var mouseWasInside = false
+    private var outsideSince: Date?
+    private var lastHeadClick: Date?
     @Published var maxPaperHeight: CGFloat = 600
     @Published private(set) var catTheme = CatTheme.current   // passed into the cat views, so they redraw on a switch
 
@@ -60,13 +66,34 @@ final class PanelController: ObservableObject {
 
     // MARK: expand / collapse
 
-    func toggle() { jawOpen ? collapse() : expand() }
+    /// Click on the cat's head. Single: open (closes again when the mouse leaves) / close. Double: open and stay open,
+    /// whatever the first click of the pair did.
+    func headClicked() {
+        let now = Date()
+        // clickCount is only defined for mouse events (reading it on others raises)
+        let clicks = NSApp.currentEvent.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : nil } ?? 1
+        let double = clicks >= 2
+            || lastHeadClick.map { now.timeIntervalSince($0) < NSEvent.doubleClickInterval } == true
+        lastHeadClick = double ? nil : now
+        if double {
+            pinned = true
+            if !expanded || !jawOpen { expand() }
+            return
+        }
+        if expanded && jawOpen {
+            collapse()
+        } else {
+            expand()
+            pinned = false
+        }
+    }
 
     func expand() {
         if !expanded {
             expanded = true
             layout()
         }
+        watchMouse()
         // next runloop, so the open cat is already in the hierarchy (small, transparent) and animates from there
         DispatchQueue.main.async { [weak self] in
             guard let self, self.expanded else { return }
@@ -81,6 +108,9 @@ final class PanelController: ObservableObject {
 
     func collapse() {
         guard expanded else { return }
+        pinned = false
+        hoverTimer?.invalidate()
+        hoverTimer = nil
         withAnimation(.easeIn(duration: 0.18)) { jawOpen = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self, !self.jawOpen else { return }
@@ -91,6 +121,46 @@ final class PanelController: ObservableObject {
                 self.layout()
             }
         }
+    }
+
+    // MARK: close when the mouse leaves (unless pinned)
+
+    private func watchMouse() {
+        mouseWasInside = false
+        outsideSince = nil
+        guard hoverTimer == nil else { return }
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.mouseTick() }
+        }
+    }
+
+    private func mouseTick() {
+        guard expanded, !pinned, dragOffset == nil, !(panel.firstResponder is NSText) else {
+            outsideSince = nil   // pinned, dragging, or typing in a field: never close under the user
+            return
+        }
+        if catRect().insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation) {
+            mouseWasInside = true
+            outsideSince = nil
+            return
+        }
+        // opened by itself for a new release: wait until the mouse has been over it once
+        guard mouseWasInside else { return }
+        let now = Date()
+        if let t = outsideSince {
+            if now.timeIntervalSince(t) > 0.35 { collapse() }
+        } else {
+            outsideSince = now
+        }
+    }
+
+    /// The cat on screen: the open head and mouth, plus where the closed head sits.
+    private func catRect() -> NSRect {
+        let f = panel.frame
+        let h = min(contentHeight, maxPaperHeight)
+        let mouth = NSRect(x: f.midX - Geo.mouthWidth / 2, y: f.maxY - h, width: Geo.mouthWidth, height: h)
+        let c = Geo.closed
+        return mouth.union(NSRect(x: centerX - c.width / 2, y: f.maxY - c.height, width: c.width, height: c.height))
     }
 
     /// SwiftUI reports how tall the mouth (list + its chrome) wants to be.

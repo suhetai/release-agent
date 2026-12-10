@@ -38,6 +38,14 @@ struct RootView: View {
                 .offset(x: head ? 0 : ctrl.tabOffsetX)
                 .opacity(head ? 0 : 1)
                 .allowsHitTesting(!ctrl.expanded)
+            if ctrl.expanded {
+                // the open head's click/drag area, never scaled, so the second click of a double click lands on it
+                // even while the head is still growing
+                Color.clear
+                    .frame(width: Geo.mouthWidth, height: Geo.headHeight - 8)
+                    .modifier(CatControls(client: client, ctrl: ctrl))
+                    .help("单击闭嘴 · 双击保持张嘴 · 左右拖动")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .light)
@@ -52,7 +60,7 @@ struct CatControls: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .onTapGesture { ctrl.toggle() }
+            .onTapGesture { ctrl.headClicked() }
             .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { _ in ctrl.dragChanged() }
                 .onEnded { _ in ctrl.dragEnded() })
@@ -93,8 +101,8 @@ struct CatTab: View {
         if !client.connected { return "睡着了：连不上服务端（检查 ssh 隧道）" }
         if hasErrors { return "服务端有异常，点开看看" }
         if syncing { return "同步中" }
-        if !active.isEmpty { return "\(active.count) 个发版任务，点我张嘴" }
-        return "没有发版任务 · 点击张嘴 · 左右拖动 · 右键菜单"
+        if !active.isEmpty { return "\(active.count) 个发版任务：单击张嘴，双击张嘴并保持" }
+        return "没有发版任务 · 单击张嘴（鼠标移开就闭上）· 双击保持张嘴 · 左右拖动 · 右键菜单"
     }
 
     var body: some View {
@@ -143,11 +151,6 @@ struct MouthView: View {
         let jaw: CGFloat = ctrl.jawOpen ? 1 : 0
         ZStack(alignment: .top) {
             OpenCatArt(theme: ctrl.catTheme, height: mouthH, jaw: jaw)
-            // the head (ears .. upper lip) works like the closed head: click to close, drag, right-click
-            Color.clear
-                .frame(width: Geo.mouthWidth, height: Geo.headHeight - 8)
-                .modifier(CatControls(client: client, ctrl: ctrl))
-                .help("点猫头闭嘴 · 左右拖动")
             VStack(alignment: .leading, spacing: 0) {
                 header
                 ScrollView {
@@ -203,8 +206,12 @@ struct MouthView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text("发版").font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+            if ctrl.pinned {
+                Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(.white.opacity(0.85))
+                    .help("双击猫头张的嘴：鼠标移开也不闭嘴")
+            }
             if let p = client.state?.polledAt {
-                Text("同步于 \(ago(p))").font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
+                Text("同步于 \(ago(p))").font(.system(size: 11)).foregroundColor(.white.opacity(0.8)).lineLimit(1)
             }
             Spacer()
             Button { ctrl.switchTheme() } label: {
