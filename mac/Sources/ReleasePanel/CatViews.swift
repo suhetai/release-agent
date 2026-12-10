@@ -69,17 +69,17 @@ enum Geo {
     static let overlap: CGFloat = 24                     // vector fallback only
 
     /// Heights of the five bands at progress p (0 shut, 1 open, a bit over 1 while the spring overshoots).
-    static func bands(_ p: CGFloat, mouth: CGFloat) -> [CGFloat] {
-        let q = min(max(p, 0), 1), s = artScale
+    static func bands(_ p: CGFloat, mouth: CGFloat, _ t: CatTheme) -> [CGFloat] {
+        let q = min(max(p, 0), 1), s = mouthWidth / t.artWidth
         let throat = mouth - CGFloat(t.headRows + t.upperRows + t.lowerRows + t.chinRows) * s
         return [CGFloat(t.headRows) * s, CGFloat(t.upperRows) * s * q, max(0, throat * p),
                 CGFloat(t.lowerRows) * s * q, CGFloat(t.chinRows) * s]
     }
 
     /// Bottom edge of the list at progress p: follows the lower lip down. At p = 1 it is mouth - contentBottom.
-    static func listBottom(_ p: CGFloat, mouth: CGFloat) -> CGFloat {
-        let b = bands(p, mouth: mouth)
-        return b[0] + b[1] + b[2] + t.listBottomRow * artScale * min(max(p, 0), 1)
+    static func listBottom(_ p: CGFloat, mouth: CGFloat, _ t: CatTheme) -> CGFloat {
+        let b = bands(p, mouth: mouth, t)
+        return b[0] + b[1] + b[2] + t.listBottomRow * (mouthWidth / t.artWidth) * min(max(p, 0), 1)
     }
 }
 
@@ -93,8 +93,7 @@ struct CatArtSet {
 enum CatArt {
     private static var cache: [String: CatArtSet] = [:]
 
-    static var current: CatArtSet {
-        let t = CatTheme.current
+    static func set(for t: CatTheme) -> CatArtSet {
         if let c = cache[t.id] { return c }
         let set = CatArtSet(closed: image(load("\(t.prefix)-closed"), width: Geo.closedWidth),
                             open: bands(load("\(t.prefix)-open"), t), fangs: bands(load("\(t.prefix)-fangs"), t))
@@ -140,6 +139,7 @@ struct CatBands {
 /// edges never show a hairline.
 private struct BandStack: View, Animatable {
     let img: CatBands
+    let theme: CatTheme
     var mouth: CGFloat
     var p: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -148,7 +148,7 @@ private struct BandStack: View, Animatable {
     }
 
     var body: some View {
-        let h = Geo.bands(p, mouth: mouth)
+        let h = Geo.bands(p, mouth: mouth, theme)
         let top = (0..<5).map { i in h[..<i].reduce(0, +) }
         ZStack(alignment: .top) {
             ForEach(0..<5, id: \.self) { i in
@@ -165,12 +165,13 @@ private struct BandStack: View, Animatable {
 
 /// Open cat behind the list. `jaw` 0 = mouth shut, 1 = open.
 struct OpenCatArt: View {
+    let theme: CatTheme       // an input, so switching cats redraws this view
     let height: CGFloat
     let jaw: CGFloat
 
     var body: some View {
-        if let art = CatArt.current.open {
-            BandStack(img: art, mouth: height, p: jaw)
+        if let art = CatArt.set(for: theme).open {
+            BandStack(img: art, theme: theme, mouth: height, p: jaw)
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         } else {
@@ -181,18 +182,20 @@ struct OpenCatArt: View {
 
 /// The four fangs, drawn over the list so it looks like it's inside the mouth.
 struct CatFangs: View {
+    let theme: CatTheme
     let height: CGFloat
     let jaw: CGFloat
 
     var body: some View {
-        if let img = CatArt.current.fangs {
-            BandStack(img: img, mouth: height, p: jaw).allowsHitTesting(false)
+        if let img = CatArt.set(for: theme).fangs {
+            BandStack(img: img, theme: theme, mouth: height, p: jaw).allowsHitTesting(false)
         }
     }
 }
 
 /// Shows the list down to the lower lip as the jaw drops; fades in once the mouth is half open.
 struct JawReveal: ViewModifier, Animatable {
+    let theme: CatTheme
     var mouth: CGFloat
     var p: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -202,7 +205,7 @@ struct JawReveal: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         content
-            .frame(height: max(0, Geo.listBottom(p, mouth: mouth) - Geo.contentTop), alignment: .top)
+            .frame(height: max(0, Geo.listBottom(p, mouth: mouth, theme) - Geo.contentTop), alignment: .top)
             .clipShape(RoundedRectangle(cornerRadius: Geo.contentCorner, style: .continuous))
             .opacity(Double(min(1, max(0, (p - 0.3) / 0.4))))
     }
@@ -210,11 +213,12 @@ struct JawReveal: ViewModifier, Animatable {
 
 /// Closed head: the picture; grey and snoozing when there's no connection.
 struct ClosedCatArt: View {
+    let theme: CatTheme
     let asleep: Bool
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if let img = CatArt.current.closed {
+            if let img = CatArt.set(for: theme).closed {
                 Image(nsImage: img).resizable().interpolation(.high)
                     .saturation(asleep ? 0.1 : 1)
                     .opacity(asleep ? 0.75 : 1)

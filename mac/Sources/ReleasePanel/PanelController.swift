@@ -32,7 +32,7 @@ final class PanelController: ObservableObject {
     @Published var headOpen = false
     @Published var jawOpen = false
     @Published var maxPaperHeight: CGFloat = 600
-    @Published private(set) var theme = CatTheme.current.id   // views redraw when the cat style changes
+    @Published private(set) var catTheme = CatTheme.current   // passed into the cat views, so they redraw on a switch
 
     private var centerX: CGFloat = 0          // global x of the tab's center
     private var screen: NSScreen
@@ -108,7 +108,7 @@ final class PanelController: ObservableObject {
         let t = CatTheme.current.next
         CatTheme.current = t
         UserDefaults.standard.set(t.id, forKey: "catTheme")
-        theme = t.id
+        catTheme = t
         layout()
     }
 

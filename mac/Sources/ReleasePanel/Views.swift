@@ -58,6 +58,7 @@ struct CatControls: ViewModifier {
                 .onEnded { _ in ctrl.dragEnded() })
             .contextMenu {
                 Button("刷新") { Task { await client.poll() } }
+                Button("换成\(ctrl.catTheme.next.name)") { ctrl.switchTheme() }
                 Button("重新加载配置") { client.start() }
                 Button("打开配置文件") { NSWorkspace.shared.open(PanelConfig.path.deletingLastPathComponent()) }
                 Divider()
@@ -97,7 +98,7 @@ struct CatTab: View {
     }
 
     var body: some View {
-        ClosedCatArt(asleep: client.configMissing || !client.connected)
+        ClosedCatArt(theme: ctrl.catTheme, asleep: client.configMissing || !client.connected)
             .overlay(alignment: .topTrailing) {
                 if let b = badge {
                     Text(b.1)
@@ -141,7 +142,7 @@ struct MouthView: View {
         let mouthH = max(Geo.minMouth, scrollH + Geo.openChrome)
         let jaw: CGFloat = ctrl.jawOpen ? 1 : 0
         ZStack(alignment: .top) {
-            OpenCatArt(height: mouthH, jaw: jaw)
+            OpenCatArt(theme: ctrl.catTheme, height: mouthH, jaw: jaw)
             // the head (ears .. upper lip) works like the closed head: click to close, drag, right-click
             Color.clear
                 .frame(width: Geo.mouthWidth, height: Geo.headHeight - 8)
@@ -178,11 +179,11 @@ struct MouthView: View {
                 .frame(height: scrollH)
             }
             // fills the mouth; uncovered from the top as the jaw drops
-            .modifier(JawReveal(mouth: mouthH, p: jaw))
+            .modifier(JawReveal(theme: ctrl.catTheme, mouth: mouthH, p: jaw))
             .padding(.top, Geo.contentTop)
             .padding(.leading, Geo.contentLeading)
             .padding(.trailing, Geo.contentTrailing)
-            CatFangs(height: mouthH, jaw: jaw)
+            CatFangs(theme: ctrl.catTheme, height: mouthH, jaw: jaw)
         }
         .frame(width: Geo.mouthWidth, height: mouthH, alignment: .top)
         .frame(maxWidth: .infinity, alignment: .top)
@@ -192,7 +193,7 @@ struct MouthView: View {
             let s = max(40, min(h, ctrl.maxPaperHeight - Geo.openChrome))
             ctrl.setContentHeight(max(Geo.minMouth, s + Geo.openChrome))
         }
-        .onChange(of: ctrl.theme) { _ in   // another cat, another mouth size for the same list
+        .onChange(of: ctrl.catTheme) { _ in   // another cat, another mouth size for the same list
             let s = max(40, min(contentHeight, ctrl.maxPaperHeight - Geo.openChrome))
             ctrl.setContentHeight(max(Geo.minMouth, s + Geo.openChrome))
         }
@@ -209,7 +210,7 @@ struct MouthView: View {
             Button { ctrl.switchTheme() } label: {
                 Image(systemName: "paintpalette").foregroundColor(.white)
             }
-            .buttonStyle(.borderless).help("换成\(CatTheme.current.next.name)")
+            .buttonStyle(.borderless).help("换成\(ctrl.catTheme.next.name)")
             Button { Task { await client.poll() } } label: {
                 Image(systemName: "arrow.clockwise").foregroundColor(.white)
             }
