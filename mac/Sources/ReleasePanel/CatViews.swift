@@ -10,21 +10,20 @@ enum Geo {
     static let closed = CGSize(width: 124, height: 59)
     static let tabMargin: CGFloat = 10                   // transparent room around the closed head (badge, bounce)
     static let paperWidth: CGFloat = 500                 // window width when open
-    // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), drawn as two layers:
-    //   head  rows 0-180    ears .. upper lip, fixed
-    //   jaw   rows 168-end  slides out from under the head; its rows 168-260 (cheeks, upper fangs) and the
-    //                       bottom 178 rows (tongue, lower fangs, chin) keep their shape, the throat stretches
-    // Resources/cat-fangs.png = just the four fangs, laid out like the jaw and drawn over the list.
+    // open cat = the user's left-hand cat (Resources/cat-open.png, 734x1378 px), cut into five horizontal bands:
+    //   head   rows 0-180         ears .. upper lip                    fixed
+    //   upper  rows 180-260       upper lip inside, upper fangs        squashed to 0 when shut, grows to full
+    //   throat rows 260-(end-178) throat                               grows to whatever the list needs
+    //   lower  next 130 rows      tongue, lower fangs, lower lip       squashed to 0 when shut, grows to full
+    //   chin   last 48 rows       chin                                 fixed
+    // Shut = head straight onto the chin (a closed mouth). Every band only stretches vertically, so the cat's
+    // outline stays continuous in every frame of the opening.
+    // Resources/cat-fangs.png = just the four fangs, cut the same way and drawn over the list.
     static let mouthWidth: CGFloat = 480
     static let artScale: CGFloat = mouthWidth / 734
-    static let headRows = 180, jawRow = 168, jawMidRow = 260, bottomRows = 178
+    static let headRows = 180, upperRows = 80, lowerRows = 130, chinRows = 48
     static let headHeight: CGFloat = CGFloat(headRows) * artScale
-    static let jawTop: CGFloat = CGFloat(jawRow) * artScale
-    static let jawTopCap: CGFloat = CGFloat(jawMidRow - jawRow) * artScale
-    static let bottomCap: CGFloat = CGFloat(bottomRows) * artScale
-    static let headFeather: CGFloat = 5                  // head fades out over its last points onto the same art below
-    static let chinShut: CGFloat = 48 * artScale         // chin showing below the head with the mouth shut
-    static var jawShut: CGFloat { jawTopCap + bottomCap }
+    static let listBottomRow: CGFloat = 94               // rows into the lower band where the list stops
     // the list fills the inside of the mouth: below the upper lip, above the lower lip, inside the pink edge
     static let contentTop: CGFloat = 190 * artScale
     static let contentBottom: CGFloat = 84 * artScale
@@ -38,35 +37,36 @@ enum Geo {
     static let minMouth: CGFloat = 330
     static let overlap: CGFloat = 24                     // vector fallback only
 
-    /// Jaw layer at progress p (0 shut, 1 open, a bit over 1 while the spring overshoots):
-    /// y = its top relative to jawTop (negative = tucked under the head), h = its height.
-    static func jaw(_ p: CGFloat, mouth: CGFloat) -> (y: CGFloat, h: CGFloat) {
-        (min(0, (chinShut - jawShut) * (1 - p)), jawShut + (mouth - jawTop - jawShut) * p)
+    /// Heights of the five bands at progress p (0 shut, 1 open, a bit over 1 while the spring overshoots).
+    static func bands(_ p: CGFloat, mouth: CGFloat) -> [CGFloat] {
+        let q = min(max(p, 0), 1), s = artScale
+        let throat = mouth - CGFloat(headRows + upperRows + lowerRows + chinRows) * s
+        return [CGFloat(headRows) * s, CGFloat(upperRows) * s * q, max(0, throat * p),
+                CGFloat(lowerRows) * s * q, CGFloat(chinRows) * s]
     }
 
-    /// Bottom edge of the list at progress p: follows the lower lip down.
+    /// Bottom edge of the list at progress p: follows the lower lip down. At p = 1 it is mouth - contentBottom.
     static func listBottom(_ p: CGFloat, mouth: CGFloat) -> CGFloat {
-        let j = jaw(p, mouth: mouth)
-        return jawTop + j.y + j.h - contentBottom
+        let b = bands(p, mouth: mouth)
+        return b[0] + b[1] + b[2] + listBottomRow * artScale * min(max(p, 0), 1)
     }
 }
 
 /// The user's cat pictures, bundled into ReleasePanel.app/Contents/Resources by install.sh.
 enum CatArt {
     static let closed: NSImage? = image(load("cat-closed"), width: Geo.closed.width)
-    private static let open = load("cat-open")
-    static let head: NSImage? = image(open, width: Geo.mouthWidth, rows: 0..<Geo.headRows)
-    static let jaw: JawSlices? = slices(open)
-    static let fangs: JawSlices? = slices(load("cat-fangs"))
+    static let open: CatBands? = bands(load("cat-open"))
+    static let fangs: CatBands? = bands(load("cat-fangs"))
 
-    /// Jaw rows cut into top cap / throat / bottom cap, each drawn into its own frame (no capInsets guessing).
-    private static func slices(_ cg: CGImage?) -> JawSlices? {
-        guard let cg = cg, cg.height > Geo.jawMidRow + Geo.bottomRows,
-              let top = image(cg, width: Geo.mouthWidth, rows: Geo.jawRow..<Geo.jawMidRow),
-              let mid = image(cg, width: Geo.mouthWidth, rows: Geo.jawMidRow..<(cg.height - Geo.bottomRows)),
-              let bottom = image(cg, width: Geo.mouthWidth, rows: (cg.height - Geo.bottomRows)..<cg.height)
-        else { return nil }
-        return JawSlices(top: top, mid: mid, bottom: bottom)
+    /// The picture cut into Geo's five bands, each drawn into its own frame.
+    private static func bands(_ cg: CGImage?) -> CatBands? {
+        guard let cg = cg else { return nil }
+        let h = cg.height
+        let cuts = [0, Geo.headRows, Geo.headRows + Geo.upperRows,
+                    h - Geo.lowerRows - Geo.chinRows, h - Geo.chinRows, h]
+        guard cuts == cuts.sorted() else { return nil }
+        let parts = (0..<5).compactMap { image(cg, width: Geo.mouthWidth, rows: cuts[$0]..<cuts[$0 + 1]) }
+        return parts.count == 5 ? CatBands(parts: parts) : nil
     }
 
     private static func load(_ name: String) -> CGImage? {
@@ -89,13 +89,14 @@ enum CatArt {
     }
 }
 
-struct JawSlices {
-    let top: NSImage, mid: NSImage, bottom: NSImage
+struct CatBands {
+    let parts: [NSImage]      // head, upper, throat, lower, chin
 }
 
-/// Anything laid out like the jaw: `img` stretched to the jaw's height and slid down from under the head.
-private struct JawLayer: View, Animatable {
-    let img: JawSlices
+/// The bands stacked at progress p. Each band but the last runs 1pt further down, under the next one, so their
+/// edges never show a hairline.
+private struct BandStack: View, Animatable {
+    let img: CatBands
     var mouth: CGFloat
     var p: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -104,46 +105,31 @@ private struct JawLayer: View, Animatable {
     }
 
     var body: some View {
-        let j = Geo.jaw(p, mouth: mouth)
-        let midH = max(0, j.h - Geo.jawTopCap - Geo.bottomCap)
-        // the throat goes underneath, 1pt longer at each end, so the caps' edges never show a hairline
+        let h = Geo.bands(p, mouth: mouth)
+        let top = (0..<5).map { i in h[..<i].reduce(0, +) }
         ZStack(alignment: .top) {
-            piece(img.mid, midH + 2).offset(y: Geo.jawTopCap - 1)
-            piece(img.top, Geo.jawTopCap)
-            piece(img.bottom, Geo.bottomCap).offset(y: Geo.jawTopCap + midH)
+            ForEach(0..<5, id: \.self) { i in
+                if h[i] > 0.01 {
+                    Image(nsImage: img.parts[i]).resizable().interpolation(.high)
+                        .frame(width: Geo.mouthWidth, height: h[i] + (i < 4 ? min(1, h[i]) : 0))
+                        .offset(y: top[i])
+                }
+            }
         }
-            .frame(width: Geo.mouthWidth, height: j.h, alignment: .top)
-            .offset(y: j.y)
-            .frame(width: Geo.mouthWidth, height: max(0, j.y + j.h), alignment: .top)
-            .clipped()                                   // the part still tucked under the head stays hidden
-            .padding(.top, Geo.jawTop)
-    }
-
-    private func piece(_ img: NSImage, _ h: CGFloat) -> some View {
-        Image(nsImage: img).resizable().interpolation(.high).frame(width: Geo.mouthWidth, height: h)
+        .frame(width: Geo.mouthWidth, height: mouth, alignment: .top)
     }
 }
 
-/// Open cat behind the list: the jaw, then the head over it. `jaw` 0 = mouth shut, 1 = open.
+/// Open cat behind the list. `jaw` 0 = mouth shut, 1 = open.
 struct OpenCatArt: View {
     let height: CGFloat
     let jaw: CGFloat
 
     var body: some View {
-        if let head = CatArt.head, let jawImg = CatArt.jaw {
-            ZStack(alignment: .top) {
-                JawLayer(img: jawImg, mouth: height, p: jaw)
-                // feathered bottom edge: open, the jaw under it is the same picture, so there's no seam
-                Image(nsImage: head).resizable().interpolation(.high)
-                    .frame(width: Geo.mouthWidth, height: Geo.headHeight)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                 .init(color: .black, location: 1 - Geo.headFeather / Geo.headHeight),
-                                                 .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-            }
-            .frame(width: Geo.mouthWidth, height: height, alignment: .top)
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+        if let art = CatArt.open {
+            BandStack(img: art, mouth: height, p: jaw)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         } else {
             MouthChrome().frame(width: Geo.mouthWidth, height: height)
         }
@@ -157,9 +143,7 @@ struct CatFangs: View {
 
     var body: some View {
         if let img = CatArt.fangs {
-            JawLayer(img: img, mouth: height, p: jaw)
-                .frame(width: Geo.mouthWidth, height: height, alignment: .top)
-                .allowsHitTesting(false)
+            BandStack(img: img, mouth: height, p: jaw).allowsHitTesting(false)
         }
     }
 }
