@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.ctrl.expand()
             NSSound(named: "Glass")?.play()
         }
+        client.onImagesReady = { [weak self] lines in self?.ctrl.say(lines) }
         client.start()
     }
 }

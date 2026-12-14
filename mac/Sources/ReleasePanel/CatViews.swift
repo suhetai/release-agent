@@ -52,6 +52,9 @@ enum Geo {
     static let closedWidth: CGFloat = 124
     static var closed: CGSize { CGSize(width: closedWidth, height: (closedWidth * t.closedAspect).rounded()) }
     static let topSnap: CGFloat = 16                     // dragged this close to the top edge, the head sticks to it
+    static let bubbleWidth: CGFloat = 230
+    /// Speech bubble height for n lines: tail 8 + padding 16 + title 18 + 17 per line (3 at most) + "还有 N 个"
+    static func bubbleHeight(_ n: Int) -> CGFloat { 44 + 17 * CGFloat(min(n, 3)) + (n > 3 ? 16 : 0) }
     static let tabMargin: CGFloat = 10                   // transparent room around the closed head (badge, bounce)
     static let paperWidth: CGFloat = 500                 // window width when open
     static let mouthWidth: CGFloat = 480
@@ -209,6 +212,62 @@ struct JawReveal: ViewModifier, Animatable {
             .frame(height: max(0, Geo.listBottom(p, mouth: mouth, theme) - Geo.contentTop), alignment: .top)
             .clipShape(RoundedRectangle(cornerRadius: Geo.contentCorner, style: .continuous))
             .opacity(Double(min(1, max(0, (p - 0.3) / 0.4))))
+    }
+}
+
+/// "镜像好了，喵～" next to the closed head. Click it to open the mouth, × to dismiss.
+struct CatBubble: View {
+    let lines: [String]
+    let tailX: CGFloat        // where the head is, from the bubble's center
+    let below: Bool           // bubble under the head (tail up) or above it (tail down)
+    let onTap: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text("镜像好了，喵～").font(.system(size: 13, weight: .bold))
+                Spacer()
+                Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                    .buttonStyle(.borderless).foregroundColor(Palette.faint).help("知道了")
+            }
+            .frame(height: 18)
+            ForEach(lines.prefix(3), id: \.self) {
+                Text($0).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle).frame(height: 14)
+            }
+            if lines.count > 3 {
+                Text("还有 \(lines.count - 3) 个").font(.system(size: 10)).foregroundColor(Palette.faint).frame(height: 13)
+            }
+        }
+        .foregroundColor(Palette.ink)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .padding(below ? .top : .bottom, 8)
+        .frame(width: Geo.bubbleWidth, height: Geo.bubbleHeight(lines.count), alignment: .topLeading)
+        .background(SpeechBubble(tailX: tailX, tailAtTop: below).fill(Color.white)
+            .shadow(color: .black.opacity(0.28), radius: 4, y: 2))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .help("点我张嘴看看")
+    }
+}
+
+/// Rounded box with a little tail pointing at the cat.
+struct SpeechBubble: Shape {
+    var tailX: CGFloat
+    var tailAtTop: Bool
+
+    func path(in r: CGRect) -> Path {
+        let t: CGFloat = 8
+        let body = CGRect(x: r.minX, y: tailAtTop ? r.minY + t : r.minY, width: r.width, height: r.height - t)
+        var p = Path(roundedRect: body, cornerRadius: 12, style: .continuous)
+        let cx = min(max(r.midX + tailX, body.minX + 20), body.maxX - 20)
+        let base = tailAtTop ? body.minY + 1 : body.maxY - 1, tip = tailAtTop ? r.minY : r.maxY
+        p.move(to: CGPoint(x: cx - 8, y: base))
+        p.addLine(to: CGPoint(x: cx, y: tip))
+        p.addLine(to: CGPoint(x: cx + 8, y: base))
+        p.closeSubpath()
+        return p
     }
 }
 

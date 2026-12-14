@@ -38,6 +38,13 @@ struct RootView: View {
                 .offset(head ? .zero : ctrl.tabOffset)
                 .opacity(head ? 0 : 1)
                 .allowsHitTesting(!ctrl.expanded)
+            if let lines = ctrl.bubble, !ctrl.expanded {
+                CatBubble(lines: lines, tailX: ctrl.tabOffset.width, below: ctrl.bubbleBelow,
+                          onTap: { ctrl.expand() }, onClose: { ctrl.hideBubble() })
+                    .scaleEffect(ctrl.bubbleShown ? 1 : 0.2, anchor: ctrl.bubbleBelow ? .top : .bottom)
+                    .opacity(ctrl.bubbleShown ? 1 : 0)
+                    .offset(y: ctrl.bubbleBelow ? Geo.closed.height - 2 : 0)
+            }
             if ctrl.expanded {
                 // the open head's click/drag area, never scaled, so the second click of a double click lands on it
                 // even while the head is still growing
@@ -82,6 +89,11 @@ struct CatTab: View {
     @ObservedObject var ctrl: PanelController
     @State private var bounce = false
 
+    private func hop() {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.4)) { bounce = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { bounce = false } }
+    }
+
     private var active: [RTask] { client.state?.tasks.filter { $0.visible && $0.status == "active" } ?? [] }
     private var syncing: Bool { active.contains { t in t.items.contains { $0.state == "syncing" } } }
     private var hasErrors: Bool { !(client.state?.errors ?? [:]).isEmpty }
@@ -121,11 +133,8 @@ struct CatTab: View {
             }
             .scaleEffect(bounce ? 1.1 : 1, anchor: .top)
             .modifier(CatControls(client: client, ctrl: ctrl))
-            .onChange(of: active.count) { n in
-                guard n > 0 else { return }
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.4)) { bounce = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { bounce = false } }
-            }
+            .onChange(of: active.count) { n in if n > 0 { hop() } }
+            .onChange(of: ctrl.bubbleShown) { shown in if shown { hop() } }
             .help(hint)
     }
 }

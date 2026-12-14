@@ -39,6 +39,10 @@ final class PanelController: ObservableObject {
     private var outsideSince: Date?
     private var lastHeadClick: Date?
     @Published var maxPaperHeight: CGFloat = 600
+    // Speech bubble next to the closed head ("镜像好了，喵～"): lines, whether it's showing, below or above the head
+    @Published private(set) var bubble: [String]?
+    @Published private(set) var bubbleShown = false
+    @Published private(set) var bubbleBelow = true
     @Published private(set) var catTheme = CatTheme.current   // passed into the cat views, so they redraw on a switch
 
     private var centerX: CGFloat = 0          // global x of the head's center
@@ -90,6 +94,7 @@ final class PanelController: ObservableObject {
     }
 
     func expand() {
+        if bubble != nil { bubble = nil; bubbleShown = false }   // opening the mouth shows it anyway
         if !expanded {
             expanded = true
             layout()
@@ -121,6 +126,32 @@ final class PanelController: ObservableObject {
                 self.expanded = false
                 self.layout()
             }
+        }
+    }
+
+    // MARK: speech bubble
+
+    /// The cat says something (purrs, hops, bubble stays until clicked). With the mouth open the list already shows it.
+    func say(_ lines: [String]) {
+        NSSound(named: "Purr")?.play()
+        guard !expanded else { return }
+        var all = bubble ?? []
+        for l in lines where !all.contains(l) { all.append(l) }
+        bubble = all
+        layout()
+        DispatchQueue.main.async { [weak self] in   // window is big enough now; pop the bubble in
+            guard let self, self.bubble != nil else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { self.bubbleShown = true }
+        }
+    }
+
+    func hideBubble() {
+        guard bubble != nil else { return }
+        withAnimation(.easeIn(duration: 0.15)) { bubbleShown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, !self.bubbleShown, self.bubble != nil else { return }
+            self.bubble = nil
+            self.layout()
         }
     }
 
@@ -236,8 +267,10 @@ final class PanelController: ObservableObject {
         if abs(maxH - maxPaperHeight) > 1 { maxPaperHeight = maxH }
         // closed: the head plus a transparent margin for the badge, which pokes past the ear, and the bounce;
         // open: the cat + shadow + room for the jaw's spring overshoot (transparent pixels let clicks through)
-        let width = expanded ? Geo.paperWidth : tab.width + 2 * Geo.tabMargin
-        let height = expanded ? min(contentHeight, maxPaperHeight) + 48 : tab.height + Geo.tabMargin
+        // closed with a speech bubble: room for it below the head (above it when the head is near the bottom)
+        let bh = !expanded && bubble != nil ? Geo.bubbleHeight(bubble?.count ?? 0) : 0
+        let width = expanded ? Geo.paperWidth : max(tab.width + 2 * Geo.tabMargin, bh > 0 ? Geo.bubbleWidth + 12 : 0)
+        let height = expanded ? min(contentHeight, maxPaperHeight) + 48 : tab.height + Geo.tabMargin + bh
 
         // Keep the head on screen; close to the top edge it snaps to it, and there it stays out from under the notch.
         var cx = min(max(centerX, f.minX + tab.width / 2), f.maxX - tab.width / 2)
@@ -255,6 +288,9 @@ final class PanelController: ObservableObject {
         x = min(max(x, f.minX), f.maxX - width)
         var y = top - height
         if expanded { y = min(max(y, vf.minY), f.maxY - height) }
+        let below = bh == 0 || top - tab.height - bh >= vf.minY
+        if !below { y = top + bh - height }
+        if below != bubbleBelow { bubbleBelow = below }
         panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         let off = CGSize(width: cx - (x + width / 2), height: (y + height) - top)
         if abs(off.width - tabOffset.width) > 0.5 || abs(off.height - tabOffset.height) > 0.5 { tabOffset = off }

@@ -24,6 +24,9 @@ final class Client: ObservableObject {
     @Published var toast: String?
     /// Identifiers of tasks the user already saw; a new one drops the paper.
     var onNewActiveTask: (() -> Void)?
+    /// Images that were missing and now exist: ["www-prod 8.35.0 · ABC-12", ...]
+    var onImagesReady: (([String]) -> Void)?
+    private var imageStatus: [String: String] = [:]   // "ident/app/tag" -> ok | missing | unknown | pending
 
     private var config: PanelConfig?
     private var seenActive = Set<String>()
@@ -89,8 +92,20 @@ final class Client: ObservableObject {
         let active = Set(s.tasks.filter { $0.visible && $0.status == "active" }.map(\.identifier))
         let fresh = active.subtracting(seenActive)
         seenActive.formUnion(active)
+        // only missing -> ok counts (not pending -> ok right after a restart)
+        var ready: [String] = [], now: [String: String] = [:]
+        for t in s.tasks where t.visible && t.status == "active" {
+            for i in t.items where ["planned", "pushed"].contains(i.state) {
+                guard let st = i.image?.status else { continue }
+                let key = "\(t.identifier)/\(i.app)/\(i.tag)"
+                now[key] = st
+                if st == "ok" && imageStatus[key] == "missing" { ready.append("\(i.app) \(i.tag) · \(t.identifier)") }
+            }
+        }
+        imageStatus = now
         state = s
         if !fresh.isEmpty { onNewActiveTask?() }
+        if !ready.isEmpty { onImagesReady?(ready) }
     }
 
     // MARK: actions
