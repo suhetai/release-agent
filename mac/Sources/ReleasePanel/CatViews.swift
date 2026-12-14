@@ -217,7 +217,7 @@ struct JawReveal: ViewModifier, Animatable {
 
 /// "镜像好了，喵～" next to the closed head. Click it to open the mouth, × to dismiss.
 struct CatBubble: View {
-    let lines: [String]
+    let lines: [ReadyImage]
     let tailX: CGFloat        // where the head is, from the bubble's center
     let below: Bool           // bubble under the head (tail up) or above it (tail down)
     let onTap: () -> Void
@@ -232,8 +232,17 @@ struct CatBubble: View {
                     .buttonStyle(.borderless).foregroundColor(Palette.faint).help("知道了")
             }
             .frame(height: 18)
-            ForEach(lines.prefix(3), id: \.self) {
-                Text($0).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle).frame(height: 14)
+            ForEach(lines.prefix(3)) { l in
+                HStack(spacing: 4) {
+                    Text("\(l.app) \(l.tag)").font(.system(size: 11, design: .monospaced))
+                        .lineLimit(1).truncationMode(.middle)
+                    Text("·").foregroundColor(Palette.faint)
+                    // the issue number opens it in Linear (the rest of the bubble opens the mouth)
+                    Button(l.issue) { if let u = URL(string: l.url) { NSWorkspace.shared.open(u) } }
+                        .buttonStyle(.link).font(.system(size: 11, weight: .semibold))
+                        .help("在 Linear 打开 \(l.issue)")
+                }
+                .frame(height: 14)
             }
             if lines.count > 3 {
                 Text("还有 \(lines.count - 3) 个").font(.system(size: 10)).foregroundColor(Palette.faint).frame(height: 13)

@@ -147,6 +147,16 @@ struct Edit: Decodable, Identifiable {
     var id: String { "\(repo)/\(file):\(line)" }
 }
 
+/// One line of the cat's speech bubble: an app whose image just became ready, and its Linear issue.
+struct ReadyImage: Hashable, Identifiable {
+    var app: String
+    var tag: String
+    var issue: String
+    var url: String
+
+    var id: String { "\(issue)/\(app)/\(tag)" }
+}
+
 extension String {
     /// "registry/repo:tag" -> "tag"
     var imageTag: String { components(separatedBy: ":").last ?? self }

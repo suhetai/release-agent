@@ -40,7 +40,7 @@ final class PanelController: ObservableObject {
     private var lastHeadClick: Date?
     @Published var maxPaperHeight: CGFloat = 600
     // Speech bubble next to the closed head ("镜像好了，喵～"): lines, whether it's showing, below or above the head
-    @Published private(set) var bubble: [String]?
+    @Published private(set) var bubble: [ReadyImage]?
     @Published private(set) var bubbleShown = false
     @Published private(set) var bubbleBelow = true
     @Published private(set) var catTheme = CatTheme.current   // passed into the cat views, so they redraw on a switch
@@ -132,7 +132,7 @@ final class PanelController: ObservableObject {
     // MARK: speech bubble
 
     /// The cat says something (purrs, hops, bubble stays until clicked). With the mouth open the list already shows it.
-    func say(_ lines: [String]) {
+    func say(_ lines: [ReadyImage]) {
         NSSound(named: "Purr")?.play()
         guard !expanded else { return }
         var all = bubble ?? []
