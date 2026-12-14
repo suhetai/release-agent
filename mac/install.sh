@@ -16,7 +16,14 @@ UIDN="$(id -u)"
 
 [ -f "$HERE/Resources/cat-open.png" ] || echo "warning: $HERE has no Resources/cat-open.png — this is an old copy of mac/"
 echo "==> building"
+# SwiftPM's module cache stores absolute paths: after mac/ moves, an old .build fails with
+# "was compiled with module cache path ..." — start clean when the folder changed.
+if [ -d "$HERE/.build" ] && [ "$(cat "$HERE/.build/.source-dir" 2>/dev/null)" != "$HERE" ]; then
+  echo "    $HERE moved since the last build: clearing .build"
+  rm -rf "$HERE/.build"
+fi
 (cd "$HERE" && swift build -c release)
+echo "$HERE" > "$HERE/.build/.source-dir"
 BIN="$(cd "$HERE" && swift build -c release --show-bin-path)/ReleasePanel"
 
 echo "==> bundling $APP"
