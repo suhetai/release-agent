@@ -71,7 +71,8 @@ cp services.example.yaml services.yaml       # 描述你的应用：仓库、tag
 Swift + AppKit，macOS 13+。在 Mac 上：
 
 ```bash
-cd mac && ./install.sh me@my-server   # 编译、装到 ~/Applications、建 ssh -L 隧道、登录自启
+cd mac && ./install.sh me@my-server   # 编译、装到 ~/Applications、登录自启；最后打印要保持的 ssh -L 隧道命令
+# 没有自己的隧道管理工具就加 --with-tunnel，用 launchd 守护一条 ssh -L 隧道
 ```
 
 - **闭嘴**：猫头可以拖到屏幕任意位置、别的显示器上；拖到离顶边很近时会吸附到顶边（并避开刘海）。嘴巴往下张开，下面放不下时整只猫先往上挪。耳朵旁的角标：橙色数字 = 待发任务，蓝色 ↻ = 同步中，红色 ! = 出错；连不上服务端时猫睡着了（变灰）。

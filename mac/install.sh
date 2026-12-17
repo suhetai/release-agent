@@ -1,12 +1,17 @@
 #!/bin/bash
 # Build ReleasePanel.app and set it up to start at login, with an SSH tunnel to the release-agent server.
 #
-#   ./install.sh <ssh-target>        e.g. ./install.sh me@my-server  (or a Host alias from ~/.ssh/config)
+#   ./install.sh <ssh-target>                e.g. ./install.sh me@my-server  (or a Host alias from ~/.ssh/config)
+#   ./install.sh <ssh-target> --with-tunnel  also keep an ssh -L tunnel up with a launch agent
 #
-# Re-run any time to rebuild; it replaces the app and reloads both launch agents.
+# By default the tunnel is yours to run (any tunnel manager); the command is printed at the end.
+# <ssh-target> is used to read the server's RA_TOKEN on the first install.
+# Re-run any time to rebuild; it replaces the app and reloads the launch agent(s).
 set -euo pipefail
 
-TARGET="${1:?usage: ./install.sh <ssh-target>}"
+TARGET="${1:?usage: ./install.sh <ssh-target> [--with-tunnel]}"
+WITH_TUNNEL=0
+[ "${2:-}" = "--with-tunnel" ] && WITH_TUNNEL=1
 PORT=8791
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HOME/Applications/ReleasePanel.app"
@@ -60,6 +65,7 @@ fi
 
 echo "==> launch agents"
 mkdir -p "$AGENTS"
+if [ "$WITH_TUNNEL" = 1 ]; then
 cat > "$AGENTS/local.release-panel.tunnel.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,6 +86,11 @@ cat > "$AGENTS/local.release-panel.tunnel.plist" <<EOF
   <key>StandardErrorPath</key><string>/tmp/release-panel-tunnel.log</string>
 </dict></plist>
 EOF
+else
+  # someone else runs the tunnel: drop ours, or the two would fight over the port
+  launchctl bootout "gui/$UIDN/local.release-panel.tunnel" 2>/dev/null || true
+  rm -f "$AGENTS/local.release-panel.tunnel.plist"
+fi
 cat > "$AGENTS/local.release-panel.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -100,12 +111,20 @@ for f in "$AGENTS"/*release-panel*.plist; do
   launchctl bootout "gui/$UIDN/$l" 2>/dev/null || true
   rm -f "$f"
 done
-for l in local.release-panel.tunnel local.release-panel; do
+LABELS="local.release-panel"
+[ "$WITH_TUNNEL" = 1 ] && LABELS="local.release-panel.tunnel local.release-panel"
+for l in $LABELS; do
   launchctl bootout "gui/$UIDN/$l" 2>/dev/null || true
   # bootout returns before the old job is gone; bootstrapping too early fails with "5: Input/output error"
   for _ in $(seq 1 40); do launchctl print "gui/$UIDN/$l" >/dev/null 2>&1 || break; sleep 0.25; done
   launchctl bootstrap "gui/$UIDN" "$AGENTS/$l.plist" 2>/dev/null || launchctl kickstart -k "gui/$UIDN/$l"
 done
 
-echo "==> done. The tab sits at the top of the screen; drag it left/right, click to open, right-click for the menu."
-echo "    logs: /tmp/release-panel.log  /tmp/release-panel-tunnel.log"
+echo "==> done. Click the cat to open it, double-click to keep it open, drag it anywhere, right-click for the menu."
+if [ "$WITH_TUNNEL" = 1 ]; then
+  echo "    logs: /tmp/release-panel.log  /tmp/release-panel-tunnel.log"
+else
+  echo "    log: /tmp/release-panel.log"
+  echo "    the panel talks to http://127.0.0.1:$PORT — keep this tunnel up with your tunnel manager:"
+  echo "      ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:$PORT:127.0.0.1:$PORT $TARGET"
+fi
