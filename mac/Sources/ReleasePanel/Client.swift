@@ -22,6 +22,7 @@ final class Client: ObservableObject {
     @Published var connected = false
     @Published var configMissing = false
     @Published var toast: String?
+    private var toastIsNetwork = false   // a "can't reach the server" toast clears itself once the stream is back
     /// Identifiers of tasks the user already saw; a new one drops the paper.
     var onNewActiveTask: (() -> Void)?
     /// Images that were missing and now exist
@@ -74,6 +75,7 @@ final class Client: ObservableObject {
                 return
             }
             connected = true
+            if toastIsNetwork { toast = nil; toastIsNetwork = false }
             for try await line in bytes.lines {
                 guard line.hasPrefix("data: ") else { continue }
                 let json = Data(line.dropFirst(6).utf8)
@@ -117,10 +119,16 @@ final class Client: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-            if code >= 300 { toast = (obj["error"] as? String) ?? "HTTP \(code)" }
+            if code >= 300 { toast = (obj["error"] as? String) ?? "HTTP \(code)"; toastIsNetwork = false }
             return (code, obj)
         } catch {
-            toast = error.localizedDescription
+            // usually the ssh tunnel dropped (Mac slept, network changed); launchd restarts it within seconds
+            toast = "连不上服务端（ssh 隧道断了？几秒后自动重连）：\(error.localizedDescription)"
+            toastIsNetwork = true
+            let shown = toast
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                if let self, self.toastIsNetwork, self.toast == shown, self.connected { self.toast = nil; self.toastIsNetwork = false }
+            }
             return (0, [:])
         }
     }
